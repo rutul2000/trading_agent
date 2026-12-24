@@ -136,7 +136,7 @@ export default function ZerodhaMarketPanel() {
 
       <div className="list-row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <select value={exchange} onChange={e => setExchange(e.target.value)}>
-          <option>NSE</option><option>BSE</option><option>NFO</option><option>BFO</option><option>CDS</option><option>MCX</option>
+          <option>NSE</option><option>BSE</option><option>NFO</option><option>BFO</option><option>CDS</option><option>BCD</option><option>MCX</option>
         </select>
         <input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} placeholder="Search symbol or name" />
         <button onClick={search} disabled={!status?.connected || loading}>{loading ? 'Searching…' : 'Search instruments'}</button>
