@@ -11,6 +11,8 @@ from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+import logging
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 
@@ -41,8 +43,22 @@ async def lifespan(app: FastAPI):
     # Start scheduler
     trading_scheduler.start()
     
-    # Start data manager
+    # Start data manager and restore today's saved read-only Kite session when present.
     await data_manager.start()
+    saved_token = get_setting('zerodha_access_token')
+    if settings.zerodha_api_key and settings.zerodha_api_secret and saved_token:
+        try:
+            broker = broker_factory.create_broker(BrokerType.ZERODHA, {
+                'api_key': settings.zerodha_api_key,
+                'api_secret': settings.zerodha_api_secret,
+                'access_token': saved_token,
+            })
+            if await broker.connect():
+                await broker.fetch_instruments()
+                data_manager.attach_broker(broker)
+                await broker.start_websocket()
+        except Exception:
+            logger.exception('Could not restore saved Zerodha market-data session')
     
     yield
     
@@ -250,6 +266,81 @@ def health():
     }
 
 
+
+# --- Zerodha login and live market-data setup ---
+@app.get('/api/brokers/zerodha/login')
+async def zerodha_login():
+    """Start the official Kite login flow; credentials remain backend-only."""
+    if not settings.zerodha_api_key or not settings.zerodha_api_secret:
+        raise HTTPException(400, 'Configure ZERODHA_API_KEY and ZERODHA_API_SECRET in backend/.env first')
+    broker = broker_factory.create_broker(BrokerType.ZERODHA, {
+        'api_key': settings.zerodha_api_key, 'api_secret': settings.zerodha_api_secret,
+    })
+    await broker.connect()
+    if not getattr(broker, 'kite', None):
+        raise HTTPException(502, 'Could not initialize Kite Connect')
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(broker.kite.login_url())
+
+
+@app.get('/api/brokers/zerodha/callback')
+async def zerodha_callback(request_token: str = Query(...)):
+    """Exchange Kite's one-time request token, then start read-only market data."""
+    broker = broker_factory.get_broker(BrokerType.ZERODHA)
+    if broker is None:
+        if not settings.zerodha_api_key or not settings.zerodha_api_secret:
+            raise HTTPException(400, 'Zerodha API credentials are not configured')
+        broker = broker_factory.create_broker(BrokerType.ZERODHA, {
+            'api_key': settings.zerodha_api_key, 'api_secret': settings.zerodha_api_secret,
+        })
+        await broker.connect()
+    from fastapi.responses import RedirectResponse
+    frontend = settings.cors_origins[0] if settings.cors_origins else 'http://localhost:3000'
+    try:
+        if not await broker.complete_login(request_token):
+            return RedirectResponse(frontend + '/?zerodha=login_failed')
+        set_setting('zerodha_access_token', broker.access_token)
+        await broker.fetch_instruments()
+        data_manager.attach_broker(broker)
+        ws_ok = await broker.start_websocket()
+        return RedirectResponse(frontend + ('/?zerodha=connected' if ws_ok else '/?zerodha=connected_ws_pending'))
+    except Exception:
+        logger.exception('Zerodha callback failed')
+        return RedirectResponse(frontend + '/?zerodha=login_failed')
+
+
+@app.get('/api/market/status')
+async def market_data_status():
+    broker = broker_factory.get_broker(BrokerType.ZERODHA)
+    return {
+        'provider': 'zerodha',
+        'connected': bool(broker and broker.is_connected),
+        'ws_connected': bool(broker and getattr(broker, '_ws_connected', False)),
+        'instruments_loaded': len(getattr(broker, '_instruments_cache', {})) if broker else 0,
+        'paper_trading': True, 'live_execution_enabled': False,
+    }
+
+
+@app.get('/api/market/instruments')
+async def market_instruments(q: str = Query(..., min_length=1), exchange: Optional[str] = None):
+    broker = broker_factory.get_broker(BrokerType.ZERODHA)
+    if not broker or not broker.is_connected:
+        raise HTTPException(409, 'Connect Zerodha before searching instruments')
+    try:
+        exch = Exchange(exchange.upper()) if exchange else None
+    except ValueError:
+        raise HTTPException(400, 'Unsupported exchange')
+    results = broker.search_instruments(q, exch)
+    return {'results': [
+        {'symbol': f'{item.exchange.value}:{item.symbol}', 'tradingsymbol': item.symbol,
+         'name': item.name, 'exchange': item.exchange.value, 'segment': item.segment,
+         'instrument_type': item.instrument_type, 'token': item.token,
+         'lot_size': item.lot_size, 'expiry': item.expiry.isoformat() if item.expiry else None,
+         'strike': item.strike}
+        for item in results[:100]
+    ]}
+
+
 # --- Broker Management ---
 @app.post('/api/brokers/connect')
 async def connect_broker(data: BrokerConnectIn):
@@ -261,10 +352,10 @@ async def connect_broker(data: BrokerConnectIn):
     broker = broker_factory.create_broker(btype, data.config)
     connected = await broker.connect()
     if connected:
+        await broker.fetch_instruments()
         data_manager.attach_broker(broker)
-    
-    if connected and hasattr(broker, 'start_websocket'):
-        await broker.start_websocket()
+        if hasattr(broker, 'start_websocket'):
+            await broker.start_websocket()
     
     return {'connected': connected, 'broker': data.broker_type}
 
