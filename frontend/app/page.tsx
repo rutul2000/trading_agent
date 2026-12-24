@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import TradingChart from '../components/TradingChart';
@@ -312,6 +312,7 @@ export default function Home() {
       {/* Indicators Panel */}
       {renderIndicators(indicators)}
       </section>
+        )}
 
       {/* Analysis Tab */}
       {activeTab === 'analysis' && (
