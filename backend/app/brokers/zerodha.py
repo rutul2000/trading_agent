@@ -133,7 +133,7 @@ class ZerodhaBroker(BrokerBase):
             if not self.kite:
                 return []
             
-            exchanges = [exchange.value] if exchange else ["NSE", "BSE", "NFO", "BFO", "CDS", "MCX"]
+            exchanges = [exchange.value] if exchange else ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"]
             all_instruments = []
             
             for exch in exchanges:
