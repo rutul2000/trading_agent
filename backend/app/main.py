@@ -260,6 +260,8 @@ async def connect_broker(data: BrokerConnectIn):
     
     broker = broker_factory.create_broker(btype, data.config)
     connected = await broker.connect()
+    if connected:
+        data_manager.attach_broker(broker)
     
     if connected and hasattr(broker, 'start_websocket'):
         await broker.start_websocket()
@@ -541,12 +543,27 @@ async def evaluate_strategy(sid: int, symbol: str = None, timeframe: str = None)
 # --- Paper Trading ---
 @app.get('/api/trading/account')
 def get_account():
-    return paper_engine.get_account_state().__dict__
+    return paper_engine.get_account_state().to_dict()
 
 @app.get('/api/trading/positions')
 def get_positions():
     prices = {s: q.ltp for s, q in data_manager._quote_cache.items()}
-    return portfolio_tracker.get_current_positions(prices)
+    result = []
+    for symbol, position in paper_engine.positions.items():
+        if not position.quantity:
+            continue
+        current_price = prices.get(symbol, position.current_price or position.avg_price)
+        unrealized = position.quantity * (current_price - position.avg_price)
+        result.append({
+            'symbol': symbol,
+            'quantity': position.quantity,
+            'average_price': position.avg_price,
+            'current_price': current_price,
+            'market_value': position.quantity * current_price,
+            'unrealized_pnl': unrealized,
+            'unrealized_pnl_pct': ((current_price - position.avg_price) / position.avg_price * 100) if position.avg_price else 0,
+        })
+    return result
 
 @app.get('/api/trading/performance')
 def get_performance():
@@ -587,7 +604,7 @@ def cancel_order(order_id: str):
 
 @app.post('/api/trading/risk/check')
 def check_risk(signal: SignalIn):
-    portfolio = paper_engine.get_account_state().__dict__
+    portfolio = paper_engine.get_account_state().to_dict()
     prices = {s: q.ltp for s, q in data_manager._quote_cache.items()}
     
     strat_signal = StrategySignal(
