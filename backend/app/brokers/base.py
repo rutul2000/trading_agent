@@ -50,6 +50,7 @@ class Exchange(str, Enum):
     BFO = "BFO"
     CDS = "CDS"
     MCX = "MCX"
+    BCD = "BCD"
 
 
 @dataclass
