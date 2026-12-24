@@ -133,7 +133,7 @@ class ZerodhaBroker(BrokerBase):
             if not self.kite:
                 return []
             
-            exchanges = [exchange.value] if exchange else ["NSE", "BSE", "NFO", "CDS", "MCX"]
+            exchanges = [exchange.value] if exchange else ["NSE", "BSE", "NFO", "BFO", "CDS", "MCX"]
             all_instruments = []
             
             for exch in exchanges:
@@ -199,10 +199,9 @@ class ZerodhaBroker(BrokerBase):
             exch, symbol = key.split(":", 1)
             if exchange and exch != exchange.value:
                 continue
-            if query in symbol:
-                inst = self._instruments_cache.get(token)
-                if inst:
-                    results.append(inst)
+            inst = self._instruments_cache.get(token)
+            if inst and (query in symbol or query in (inst.name or "").upper()):
+                results.append(inst)
         
         return results[:50]  # Limit results
     
