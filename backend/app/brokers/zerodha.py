@@ -159,7 +159,7 @@ class ZerodhaBroker(BrokerBase):
         """Parse Zerodha instrument data"""
         try:
             # Skip expired/inactive
-            if not item.get("tradingsymbol") or item.get("segment") == "INDICES":
+            if not item.get("tradingsymbol"):
                 return None
             
             exchange_str = item.get("exchange", "NSE")
@@ -519,7 +519,7 @@ class ZerodhaBroker(BrokerBase):
     def _token_to_symbol(self, token: int) -> str:
         """Convert token to symbol"""
         inst = self._instruments_cache.get(token)
-        return inst.symbol if inst else str(token)
+        return f"{inst.exchange.value}:{inst.symbol}" if inst else str(token)
     
     async def stop_websocket(self) -> bool:
         """Stop WebSocket connection"""
