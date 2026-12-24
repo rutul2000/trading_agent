@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import LiveChart, { type LiveCandle } from './LiveChart';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
@@ -97,13 +97,13 @@ export default function ZerodhaMarketPanel() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [active, status?.connected]);
 
-  const subscriptionKey = useMemo(() => selected.map(x => x.symbol).join(','), [selected]);
+  const subscriptionKey = selected.map(x => x.symbol).join(',');
   useEffect(() => {
     if (!status?.connected) return;
     const wsBase = API.replace(/^http/, 'ws');
     const ws = new WebSocket(wsBase + '/api/data/ws?symbol=_WATCHLIST_');
     ws.onopen = () => {
-      if (selected.length) ws.send(JSON.stringify({ action: 'subscribe', symbols: selected.map(x => x.symbol) }));
+      if (subscriptionKey) ws.send(JSON.stringify({ action: 'subscribe', symbols: subscriptionKey.split(',') }));
     };
     ws.onmessage = event => {
       try {
