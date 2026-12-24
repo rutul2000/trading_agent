@@ -311,6 +311,7 @@ export default function Home() {
 
       {/* Indicators Panel */}
       {renderIndicators(indicators)}
+      </section>
 
       {/* Analysis Tab */}
       {activeTab === 'analysis' && (
