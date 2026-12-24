@@ -355,12 +355,11 @@ async def websocket_endpoint(websocket: WebSocket, symbol: str = 'RELIANCE'):
 # --- Technical Analysis ---
 @app.get('/api/analysis/technical/indicators')
 def get_technical_indicators(symbol: str = 'RELIANCE', timeframe: str = '5minute', limit: int = 200):
-    con = get_connection()
-    rows = con.execute(
-        'SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?',
-        (symbol, timeframe, limit)
-    ).fetchall()
-    con.close()
+    with get_connection() as con:
+        rows = con.execute(
+            'SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?',
+            (symbol, timeframe, limit)
+        ).fetchall()
     
     if not rows:
         return {'error': 'No data'}
@@ -383,12 +382,11 @@ def get_multi_timeframe(symbol: str = 'RELIANCE'):
     timeframes = ['5minute', '15minute', '60minute', 'day']
     result = {}
     for tf in timeframes:
-        con = get_connection()
-        rows = con.execute(
-            'SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT 100',
-            (symbol, tf)
-        ).fetchall()
-        con.close()
+        with get_connection() as con:
+            rows = con.execute(
+                'SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT 100',
+                (symbol, tf)
+            ).fetchall()
         
         if rows:
             df = dataframe_from_candles([dict(r) for r in reversed(rows)])
@@ -470,37 +468,33 @@ def get_strategy_templates():
 
 @app.get('/api/strategies')
 def list_strategies():
-    con = get_connection()
-    rows = con.execute('SELECT * FROM strategies ORDER BY id DESC').fetchall()
-    con.close()
-    return [{**dict(r), 'enabled': bool(r['enabled']), 'config': json_loads(r['config']),
+    with get_connection() as con:
+        rows = con.execute('SELECT * FROM strategies ORDER BY id DESC').fetchall()
+    return [{**dict(r), 'enabled': bool(r['enabled']), 'config': json_loads(r['config_json']),
              'symbols': json_loads(r['symbols_json']),
              'timeframes': json_loads(r['timeframes_json'])} for r in rows]
 
 @app.post('/api/strategies')
 def create_strategy(s: StrategyIn):
-    con = get_connection()
-    cur = con.execute(
-        'INSERT INTO strategies(name, symbol, timeframe, enabled, config, symbols_json, timeframes_json, created_at, updated_at) '
-        'VALUES(?,?,?,?,?,?,?,?,?)',
-        (s.name, s.symbol, s.timeframe, int(s.enabled), json_dumps(s.config), 
-         json_dumps([s.symbol]), json_dumps([s.timeframe]), now_ts(), now_ts())
-    )
-    con.commit()
-    sid = cur.lastrowid
-    con.close()
+    with get_connection() as con:
+        cur = con.execute(
+            'INSERT INTO strategies(name, symbol, timeframe, enabled, config_json, symbols_json, timeframes_json, created_at, updated_at) '
+            'VALUES(?,?,?,?,?,?,?,?,?)',
+            (s.name, s.symbol, s.timeframe, int(s.enabled), json_dumps(s.config),
+             json_dumps([s.symbol]), json_dumps([s.timeframe]), now_ts(), now_ts())
+        )
+        sid = cur.lastrowid
     return {'id': sid, 'message': 'Strategy created'}
 
 @app.post('/api/strategies/{sid}/evaluate')
 async def evaluate_strategy(sid: int, symbol: str = None, timeframe: str = None):
-    con = get_connection()
-    row = con.execute('SELECT * FROM strategies WHERE id=?', (sid,)).fetchone()
-    con.close()
+    with get_connection() as con:
+        row = con.execute('SELECT * FROM strategies WHERE id=?', (sid,)).fetchone()
     
     if not row:
         raise HTTPException(404, 'Strategy not found')
     
-    config = json_loads(row['config'])
+    config = json_loads(row['config_json'])
     symbols = json_loads(row['symbols_json']) or [row['symbol']]
     timeframes = json_loads(row['timeframes_json']) or [row['timeframe']]
     
@@ -518,12 +512,11 @@ async def evaluate_strategy(sid: int, symbol: str = None, timeframe: str = None)
     results = []
     for sym in symbols:
         for tf in timeframes:
-            con = get_connection()
-            rows = con.execute(
-                'SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time',
-                (sym, tf)
-            ).fetchall()
-            con.close()
+            with get_connection() as con:
+                rows = con.execute(
+                    'SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time',
+                    (sym, tf)
+                ).fetchall()
             
             if rows:
                 candles = [dict(r) for r in rows]
@@ -830,7 +823,8 @@ def update_settings(s: SettingsIn):
     with get_connection() as con:
         for k, v in s.model_dump(exclude_none=True).items():
             con.execute('UPDATE settings SET value=? WHERE key=?', (str(v).lower() if isinstance(v, bool) else str(v), k))
-    return {r['key']: r['value'] for r in con.execute('SELECT * FROM settings').fetchall()}
+        rows = con.execute('SELECT * FROM settings').fetchall()
+    return {r['key']: r['value'] for r in rows}
 
 @app.post('/api/emergency-stop')
 def emergency_stop():
@@ -851,7 +845,7 @@ def evaluate_strategy_legacy(symbol: str = 'RELIANCE', timeframe: str = '5minute
         candles = [dict(r) for r in con.execute('SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time', (symbol, timeframe)).fetchall()]
         out = []
         for s in rows:
-            action, reason = strategy_signal(candles, json_loads(s['config']))
+            action, reason = strategy_signal(candles, json_loads(s['config_json']))
             if action:
                 out.append(process_signal(con, symbol, timeframe, action, float(candles[-1]['close']), 'strategy', reason, quantity=quantity))
     return {'strategies_checked': len(rows), 'results': out}
