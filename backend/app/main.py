@@ -20,6 +20,7 @@ from .db import init_db, get_connection, now_ts, get_setting, set_setting, json_
 from .logic import line_price, crossed, strategy_signal, ai_review, risk_check
 from .config import settings
 from .brokers.factory import broker_factory, BrokerType
+from .brokers.base import Exchange
 from .data.manager import data_manager, TickData
 from .analysis.technical.indicators import TechnicalIndicators, compute_indicators, dataframe_from_candles
 from .analysis.fundamental.ratios import analyze_fundamentals
