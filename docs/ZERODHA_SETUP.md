@@ -34,7 +34,7 @@ The Kite access token is held in backend memory only. It expires at the next day
 4. Zerodha redirects to the configured backend callback, which exchanges the one-time request token, loads the instrument master, and starts the market-data WebSocket.
 5. Search for an instrument, select its exchange, and add it to the live watchlist.
 
-Instrument search covers the loaded NSE, BSE, NFO, BFO, CDS and MCX instrument master. Add only the instruments you want to stream; do not subscribe to every contract at once.
+Instrument search covers the loaded NSE, BSE, NFO, BFO, CDS, BCD and MCX instrument master. Add only the instruments you want to stream; do not subscribe to every contract at once.
 
 ## 4. Verify the connection
 
