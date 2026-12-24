@@ -11,6 +11,8 @@ from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+import logging
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 
@@ -18,6 +20,7 @@ from .db import init_db, get_connection, now_ts, get_setting, set_setting, json_
 from .logic import line_price, crossed, strategy_signal, ai_review, risk_check
 from .config import settings
 from .brokers.factory import broker_factory, BrokerType
+from .brokers.base import Exchange
 from .data.manager import data_manager, TickData
 from .analysis.technical.indicators import TechnicalIndicators, compute_indicators, dataframe_from_candles
 from .analysis.fundamental.ratios import analyze_fundamentals
@@ -41,7 +44,9 @@ async def lifespan(app: FastAPI):
     # Start scheduler
     trading_scheduler.start()
     
-    # Start data manager
+    # Start data manager. Kite access tokens are intentionally kept in memory only.
+    global main_loop
+    main_loop = asyncio.get_running_loop()
     await data_manager.start()
     
     yield
@@ -49,6 +54,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     trading_scheduler.stop()
     await data_manager.stop()
+    main_loop = None
 
 
 app = FastAPI(
@@ -220,8 +226,10 @@ manager = ConnectionManager()
 
 
 # Register data manager callbacks
+main_loop = None
+
 def _on_tick(tick: TickData):
-    """Broadcast tick to subscribed clients"""
+    """Forward ticks from KiteTicker's worker thread to the FastAPI event loop."""
     message = json.dumps({
         'type': 'tick',
         'data': {
@@ -231,7 +239,8 @@ def _on_tick(tick: TickData):
             'timestamp': tick.timestamp.isoformat()
         }
     })
-    asyncio.create_task(manager.broadcast_to_symbol(tick.symbol, message))
+    if main_loop and not main_loop.is_closed():
+        asyncio.run_coroutine_threadsafe(manager.broadcast_to_symbol(tick.symbol, message), main_loop)
 
 import asyncio
 data_manager.on_tick = _on_tick
@@ -250,6 +259,80 @@ def health():
     }
 
 
+
+# --- Zerodha login and live market-data setup ---
+@app.get('/api/brokers/zerodha/login')
+async def zerodha_login():
+    """Start the official Kite login flow; credentials remain backend-only."""
+    if not settings.zerodha_api_key or not settings.zerodha_api_secret:
+        raise HTTPException(400, 'Configure ZERODHA_API_KEY and ZERODHA_API_SECRET in backend/.env first')
+    broker = broker_factory.create_broker(BrokerType.ZERODHA, {
+        'api_key': settings.zerodha_api_key, 'api_secret': settings.zerodha_api_secret,
+    })
+    await broker.connect()
+    if not getattr(broker, 'kite', None):
+        raise HTTPException(502, 'Could not initialize Kite Connect')
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(broker.kite.login_url())
+
+
+@app.get('/api/brokers/zerodha/callback')
+async def zerodha_callback(request_token: str = Query(...)):
+    """Exchange Kite's one-time request token, then start read-only market data."""
+    broker = broker_factory.get_broker(BrokerType.ZERODHA)
+    if broker is None:
+        if not settings.zerodha_api_key or not settings.zerodha_api_secret:
+            raise HTTPException(400, 'Zerodha API credentials are not configured')
+        broker = broker_factory.create_broker(BrokerType.ZERODHA, {
+            'api_key': settings.zerodha_api_key, 'api_secret': settings.zerodha_api_secret,
+        })
+        await broker.connect()
+    from fastapi.responses import RedirectResponse
+    frontend = settings.cors_origins[0] if settings.cors_origins else 'http://localhost:3000'
+    try:
+        if not await broker.complete_login(request_token):
+            return RedirectResponse(frontend + '/?zerodha=login_failed')
+        await broker.fetch_instruments()
+        data_manager.attach_broker(broker)
+        ws_ok = await broker.start_websocket()
+        return RedirectResponse(frontend + ('/?zerodha=connected' if ws_ok else '/?zerodha=connected_ws_pending'))
+    except Exception:
+        logger.exception('Zerodha callback failed')
+        return RedirectResponse(frontend + '/?zerodha=login_failed')
+
+
+@app.get('/api/market/status')
+async def market_data_status():
+    broker = broker_factory.get_broker(BrokerType.ZERODHA)
+    return {
+        'provider': 'zerodha',
+        'connected': bool(broker and broker.is_connected),
+        'ws_connected': bool(broker and getattr(broker, '_ws_connected', False)),
+        'instruments_loaded': len(getattr(broker, '_instruments_cache', {})) if broker else 0,
+        'paper_trading': True, 'live_execution_enabled': False,
+    }
+
+
+@app.get('/api/market/instruments')
+async def market_instruments(q: str = Query(..., min_length=1), exchange: Optional[str] = None):
+    broker = broker_factory.get_broker(BrokerType.ZERODHA)
+    if not broker or not broker.is_connected:
+        raise HTTPException(409, 'Connect Zerodha before searching instruments')
+    try:
+        exch = Exchange(exchange.upper()) if exchange else None
+    except ValueError:
+        raise HTTPException(400, 'Unsupported exchange')
+    results = broker.search_instruments(q, exch)
+    return {'results': [
+        {'symbol': f'{item.exchange.value}:{item.symbol}', 'tradingsymbol': item.symbol,
+         'name': item.name, 'exchange': item.exchange.value, 'segment': item.segment,
+         'instrument_type': item.instrument_type, 'token': item.token,
+         'lot_size': item.lot_size, 'expiry': item.expiry.isoformat() if item.expiry else None,
+         'strike': item.strike}
+        for item in results[:100]
+    ]}
+
+
 # --- Broker Management ---
 @app.post('/api/brokers/connect')
 async def connect_broker(data: BrokerConnectIn):
@@ -261,10 +344,10 @@ async def connect_broker(data: BrokerConnectIn):
     broker = broker_factory.create_broker(btype, data.config)
     connected = await broker.connect()
     if connected:
+        await broker.fetch_instruments()
         data_manager.attach_broker(broker)
-    
-    if connected and hasattr(broker, 'start_websocket'):
-        await broker.start_websocket()
+        if hasattr(broker, 'start_websocket'):
+            await broker.start_websocket()
     
     return {'connected': connected, 'broker': data.broker_type}
 
@@ -332,24 +415,31 @@ async def get_history(symbol: str, timeframe: str = '5minute', days: int = 30):
 @app.websocket('/api/data/ws')
 async def websocket_endpoint(websocket: WebSocket, symbol: str = 'RELIANCE'):
     await manager.connect(websocket)
-    manager.subscribe(websocket, symbol)
-    data_manager.subscribe_symbol(symbol)
-    
+    subscriptions = {symbol} if symbol and symbol != '_WATCHLIST_' else set()
+    for subscribed_symbol in subscriptions:
+        manager.subscribe(websocket, subscribed_symbol)
+        data_manager.subscribe_symbol(subscribed_symbol)
+
     try:
         while True:
             data = await websocket.receive_text()
             msg = json.loads(data)
             if msg.get('action') == 'subscribe':
-                for s in msg.get('symbols', []):
-                    manager.subscribe(websocket, s)
-                    data_manager.subscribe_symbol(s)
+                for subscribed_symbol in msg.get('symbols', []):
+                    manager.subscribe(websocket, subscribed_symbol)
+                    subscriptions.add(subscribed_symbol)
+                    data_manager.subscribe_symbol(subscribed_symbol)
             elif msg.get('action') == 'unsubscribe':
-                for s in msg.get('symbols', []):
-                    manager.unsubscribe(websocket, s)
-                    data_manager.unsubscribe_symbol(s)
+                for subscribed_symbol in msg.get('symbols', []):
+                    manager.unsubscribe(websocket, subscribed_symbol)
+                    subscriptions.discard(subscribed_symbol)
+                    if not manager.symbol_subscriptions.get(subscribed_symbol):
+                        data_manager.unsubscribe_symbol(subscribed_symbol)
     except WebSocketDisconnect:
         manager.disconnect(websocket)
-        data_manager.unsubscribe_symbol(symbol)
+        for subscribed_symbol in subscriptions:
+            if not manager.symbol_subscriptions.get(subscribed_symbol):
+                data_manager.unsubscribe_symbol(subscribed_symbol)
 
 
 # --- Technical Analysis ---

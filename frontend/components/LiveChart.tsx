@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   createChart,
   CandlestickSeries,
-  LineSeries,
   type IChartApi,
   type UTCTimestamp,
 } from 'lightweight-charts';
@@ -25,157 +24,126 @@ type Props = {
   onCandleUpdate?: (candle: LiveCandle) => void;
 };
 
+const timeframeSeconds: Record<string, number> = {
+  '1minute': 60, '3minute': 180, '5minute': 300, '10minute': 600,
+  '15minute': 900, '30minute': 1800, '60minute': 3600, day: 86400,
+};
+
 export default function LiveChart({ symbol, timeframe, initialCandles, onCandleUpdate }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<any>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const lastCandleRef = useRef<LiveCandle | null>(null);
   const [connected, setConnected] = useState(false);
 
-  // Create chart
   useEffect(() => {
     if (!el.current) return;
-
     const chart = createChart(el.current, {
-      height: 500,
-      layout: {
-        background: { color: '#0b1220' },
-        textColor: '#cbd5e1',
-      },
-      grid: {
-        vertLines: { color: '#1e293b' },
-        horzLines: { color: '#1e293b' },
-      },
+      height: 420,
+      layout: { background: { color: '#0b1220' }, textColor: '#cbd5e1' },
+      grid: { vertLines: { color: '#1e293b' }, horzLines: { color: '#1e293b' } },
       rightPriceScale: { borderColor: '#334155' },
-      timeScale: {
-        borderColor: '#334155',
-        timeVisible: true,
-        secondsVisible: timeframe === '1minute',
-      },
+      timeScale: { borderColor: '#334155', timeVisible: true, secondsVisible: timeframe === '1minute' },
       crosshair: { mode: 0 },
     });
-
     const series = chart.addSeries(CandlestickSeries, {
-      upColor: '#22c55e',
-      downColor: '#ef4444',
-      borderUpColor: '#22c55e',
-      borderDownColor: '#ef4444',
-      wickUpColor: '#22c55e',
-      wickDownColor: '#ef4444',
+      upColor: '#22c55e', downColor: '#ef4444',
+      borderUpColor: '#22c55e', borderDownColor: '#ef4444',
+      wickUpColor: '#22c55e', wickDownColor: '#ef4444',
     });
-
-    series.setData(
-      initialCandles.map(c => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
-
-    chart.timeScale().fitContent();
-
     chartRef.current = chart;
     seriesRef.current = series;
-
-    const resize = () => {
-      chart.applyOptions({ width: el.current?.clientWidth || 800 });
-    };
+    const resize = () => chart.applyOptions({ width: el.current?.clientWidth || 800 });
     window.addEventListener('resize', resize);
     resize();
-
     return () => {
       window.removeEventListener('resize', resize);
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
     };
-  }, []);
+  }, [timeframe]);
 
-  // WebSocket connection for live updates
   useEffect(() => {
+    if (!seriesRef.current) return;
+    const ordered = [...initialCandles].sort((a, b) => a.time - b.time);
+    seriesRef.current.setData(ordered.map(c => ({
+      time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close,
+    })));
+    lastCandleRef.current = ordered.length ? { ...ordered[ordered.length - 1] } : null;
+    chartRef.current?.timeScale().fitContent();
+  }, [initialCandles]);
+
+  useEffect(() => {
+    let stopped = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
-    const wsUrl = API.replace('http', 'ws') + `/api/data/ws?symbol=${symbol}`;
+    const wsUrl = API.replace(/^http/, 'ws') + '/api/data/ws?symbol=' + encodeURIComponent(symbol);
 
     const connect = () => {
-      wsRef.current = new WebSocket(wsUrl);
-      
-      wsRef.current.onopen = () => {
+      if (stopped) return;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        if (stopped) return;
         setConnected(true);
-        console.log(`WS connected for ${symbol}`);
-        // Subscribe to symbol
-        wsRef.current?.send(JSON.stringify({ action: 'subscribe', symbols: [symbol] }));
+        ws.send(JSON.stringify({ action: 'subscribe', symbols: [symbol] }));
       };
-
-      wsRef.current.onmessage = (event) => {
+      ws.onmessage = event => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === 'tick') {
-            // Handle tick - would need to aggregate into candles
-            console.log('Tick:', msg.data);
+          if (msg.type !== 'tick' || msg.data?.symbol !== symbol) return;
+          const price = Number(msg.data.price);
+          const rawTime = Date.parse(msg.data.timestamp);
+          if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(rawTime)) return;
+          const seconds = timeframeSeconds[timeframe] || 300;
+          const bucket = Math.floor(Math.floor(rawTime / 1000) / seconds) * seconds;
+          const previous = lastCandleRef.current;
+          let next: LiveCandle;
+          if (!previous || bucket > previous.time) {
+            next = { time: bucket, open: previous?.close ?? price, high: price, low: price, close: price, volume: 0 };
+          } else if (bucket === previous.time) {
+            next = { ...previous, high: Math.max(previous.high, price), low: Math.min(previous.low, price), close: price };
+          } else {
+            return; // Ignore delayed ticks that would move the chart backwards.
           }
-        } catch (e) {
-          console.error('WS message error:', e);
+          lastCandleRef.current = next;
+          seriesRef.current?.update({
+            time: next.time as UTCTimestamp, open: next.open, high: next.high, low: next.low, close: next.close,
+          });
+          onCandleUpdate?.(next);
+        } catch (error) {
+          console.error('Live tick parsing error:', error);
         }
       };
-
-      wsRef.current.onclose = () => {
+      ws.onclose = () => {
         setConnected(false);
-        // Reconnect after 5 seconds
-        setTimeout(connect, 5000);
+        if (!stopped) reconnectTimer = setTimeout(connect, 3000);
       };
-
-      wsRef.current.onerror = (err) => {
-        console.error('WS error:', err);
-      };
+      ws.onerror = () => ws.close();
     };
 
     connect();
-
     return () => {
+      stopped = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
+      wsRef.current = null;
+      setConnected(false);
     };
-  }, [symbol, timeframe]);
-
-  // Update candle data
-  useEffect(() => {
-    if (!seriesRef.current || !initialCandles.length) return;
-    
-    seriesRef.current.setData(
-      initialCandles.map(c => ({
-        time: c.time as UTCTimestamp,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }))
-    );
-    chartRef.current?.timeScale().fitContent();
-  }, [initialCandles]);
+  }, [symbol, timeframe, onCandleUpdate]);
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <span style={{ fontSize: 14, fontWeight: 500 }}>{symbol} · {timeframe}</span>
-        <span style={{ 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: 6, 
-          fontSize: 12,
-          color: connected ? '#22c55e' : '#ef4444'
-        }}>
-          <span style={{
-            width: 8, height: 8, borderRadius: '50%',
-            background: connected ? '#22c55e' : '#ef4444'
-          }} />
-          {connected ? 'LIVE' : 'RECONNECTING'}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: connected ? '#22c55e' : '#ef4444' }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: connected ? '#22c55e' : '#ef4444' }} />
+          {connected ? 'LIVE TICKS' : 'RECONNECTING'}
         </span>
       </div>
-      <div
-        ref={el}
-        style={{ width: '100%', minHeight: 500 }}
-      />
+      <div ref={el} style={{ width: '100%', minHeight: 420 }} />
     </div>
   );
 }
