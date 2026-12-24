@@ -30,6 +30,8 @@ class DataManager:
         self._quote_cache: dict[str, Quote] = {}
         self._subscriptions: set[str] = set()
         self._attached_brokers: set[int] = set()
+        self._live_candles: dict[tuple[str, str], dict] = {}
+        self._last_cumulative_volume: dict[str, int] = {}
         self.on_tick: Optional[Callable[[TickData], None]] = None
 
     async def start(self) -> None:
@@ -83,11 +85,65 @@ class DataManager:
             timestamp=timestamp,
         )
         self._quote_cache[symbol] = quote
+        self._update_live_candles(symbol, ltp, quote.volume, timestamp)
         if self.on_tick:
             try:
                 self.on_tick(TickData(symbol=symbol, ltp=ltp, volume=quote.volume, timestamp=timestamp))
             except Exception:
                 logger.exception("Market-data tick callback failed")
+
+    def _update_live_candles(self, symbol: str, price: float, cumulative_volume: int, timestamp: datetime) -> None:
+        """Aggregate each incoming tick into local OHLCV bars and persist them."""
+        if price <= 0:
+            return
+        previous_volume = self._last_cumulative_volume.get(symbol, cumulative_volume)
+        volume_delta = max(0, int(cumulative_volume) - int(previous_volume))
+        self._last_cumulative_volume[symbol] = int(cumulative_volume)
+        epoch = int(timestamp.timestamp())
+        intervals = {
+            "1minute": 60, "3minute": 180, "5minute": 300, "10minute": 600,
+            "15minute": 900, "30minute": 1800, "60minute": 3600, "day": 86400,
+        }
+        rows = []
+        for timeframe, seconds in intervals.items():
+            bucket = (epoch // seconds) * seconds
+            key = (symbol, timeframe)
+            current = self._live_candles.get(key)
+            if current is None:
+                with get_connection() as con:
+                    row = con.execute(
+                        "SELECT time, open, high, low, close, volume FROM candles "
+                        "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT 1",
+                        (symbol, timeframe),
+                    ).fetchone()
+                if row:
+                    current = dict(row)
+                    self._live_candles[key] = current
+            if current and bucket < int(current["time"]):
+                continue
+            if not current or bucket > int(current["time"]):
+                candle = {
+                    "time": bucket, "open": float(current["close"]) if current else price,
+                    "high": price, "low": price, "close": price, "volume": volume_delta,
+                }
+            else:
+                candle = {
+                    "time": bucket, "open": float(current["open"]),
+                    "high": max(float(current["high"]), price),
+                    "low": min(float(current["low"]), price), "close": price,
+                    "volume": float(current.get("volume", 0)) + volume_delta,
+                }
+            self._live_candles[key] = candle
+            rows.append((symbol, timeframe, candle["time"], candle["open"], candle["high"],
+                         candle["low"], candle["close"], candle["volume"]))
+        if rows:
+            with get_connection() as con:
+                con.executemany(
+                    "INSERT OR REPLACE INTO candles "
+                    "(symbol, timeframe, time, open, high, low, close, volume) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
 
     def subscribe_symbol(self, symbol: str) -> None:
         symbol = symbol.strip().upper()
