@@ -270,6 +270,8 @@ export default function Home() {
         <div className="metric"><span>Brokers</span><b>{Object.values(brokers).filter(b => b.connected).length}/{Object.keys(brokers).length || 4}</b></div>
       </section>
 
+      <ZerodhaMarketPanel />
+
       {/* Tabs */}
       <div className="tabs" style={{padding: '0 24px'}}>
         <button className={`tab ${activeTab === 'chart' ? 'active' : ''}`} onClick={() => setActiveTab('chart')}>+ Chart</button>
