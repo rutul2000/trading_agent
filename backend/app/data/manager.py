@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from ..brokers.base import Candle, Quote
+from ..brokers.base import Candle, Quote, Exchange
 from ..brokers.factory import broker_factory
 from ..db import get_connection
 
@@ -105,15 +105,33 @@ class DataManager:
         except RuntimeError:
             return
         for broker in broker_factory.get_all_brokers().values():
-            instrument = broker.get_instrument(symbol)
+            exchange = Exchange.NSE
+            instrument_symbol = symbol
+            if ":" in symbol:
+                exchange_name, instrument_symbol = symbol.split(":", 1)
+                try:
+                    exchange = Exchange(exchange_name.upper())
+                except ValueError:
+                    continue
+            instrument = broker.get_instrument(instrument_symbol, exchange)
             if instrument:
                 loop.create_task(broker.unsubscribe([instrument.token]))
 
     def _schedule_subscription(self, broker, symbol: str) -> None:
         if not broker.is_connected:
             return
-        instrument = broker.get_instrument(symbol)
+        exchange = Exchange.NSE
+        instrument_symbol = symbol
+        if ":" in symbol:
+            exchange_name, instrument_symbol = symbol.split(":", 1)
+            try:
+                exchange = Exchange(exchange_name.upper())
+            except ValueError:
+                logger.warning("Unsupported exchange in subscription: %s", exchange_name)
+                return
+        instrument = broker.get_instrument(instrument_symbol, exchange)
         if not instrument:
+            logger.warning("Instrument not found for subscription: %s", symbol)
             return
         try:
             asyncio.get_running_loop().create_task(broker.subscribe([instrument.token], mode="full"))
@@ -127,8 +145,13 @@ class DataManager:
             return 0
         end = datetime.now()
         start = end - timedelta(days=max(1, min(int(days), 3650)))
+        exchange = Exchange.NSE
+        instrument_symbol = symbol.upper()
+        if ":" in instrument_symbol:
+            exchange_name, instrument_symbol = instrument_symbol.split(":", 1)
+            exchange = Exchange(exchange_name)
         candles: list[Candle] = await brokers[0].get_historical_data(
-            symbol.upper(), timeframe, start, end
+            instrument_symbol, timeframe, start, end, exchange=exchange
         )
         rows = []
         for candle in candles or []:
