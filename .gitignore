@@ -28,7 +28,7 @@ logs/
 *.sqlite3
 
 # Data
-data/
+/data/
 *.csv
 *.parquet
 
