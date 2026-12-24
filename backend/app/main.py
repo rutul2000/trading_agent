@@ -415,24 +415,31 @@ async def get_history(symbol: str, timeframe: str = '5minute', days: int = 30):
 @app.websocket('/api/data/ws')
 async def websocket_endpoint(websocket: WebSocket, symbol: str = 'RELIANCE'):
     await manager.connect(websocket)
-    manager.subscribe(websocket, symbol)
-    data_manager.subscribe_symbol(symbol)
-    
+    subscriptions = {symbol} if symbol and symbol != '_WATCHLIST_' else set()
+    for subscribed_symbol in subscriptions:
+        manager.subscribe(websocket, subscribed_symbol)
+        data_manager.subscribe_symbol(subscribed_symbol)
+
     try:
         while True:
             data = await websocket.receive_text()
             msg = json.loads(data)
             if msg.get('action') == 'subscribe':
-                for s in msg.get('symbols', []):
-                    manager.subscribe(websocket, s)
-                    data_manager.subscribe_symbol(s)
+                for subscribed_symbol in msg.get('symbols', []):
+                    manager.subscribe(websocket, subscribed_symbol)
+                    subscriptions.add(subscribed_symbol)
+                    data_manager.subscribe_symbol(subscribed_symbol)
             elif msg.get('action') == 'unsubscribe':
-                for s in msg.get('symbols', []):
-                    manager.unsubscribe(websocket, s)
-                    data_manager.unsubscribe_symbol(s)
+                for subscribed_symbol in msg.get('symbols', []):
+                    manager.unsubscribe(websocket, subscribed_symbol)
+                    subscriptions.discard(subscribed_symbol)
+                    if not manager.symbol_subscriptions.get(subscribed_symbol):
+                        data_manager.unsubscribe_symbol(subscribed_symbol)
     except WebSocketDisconnect:
         manager.disconnect(websocket)
-        data_manager.unsubscribe_symbol(symbol)
+        for subscribed_symbol in subscriptions:
+            if not manager.symbol_subscriptions.get(subscribed_symbol):
+                data_manager.unsubscribe_symbol(subscribed_symbol)
 
 
 # --- Technical Analysis ---
