@@ -44,28 +44,17 @@ async def lifespan(app: FastAPI):
     # Start scheduler
     trading_scheduler.start()
     
-    # Start data manager and restore today's saved read-only Kite session when present.
+    # Start data manager. Kite access tokens are intentionally kept in memory only.
+    global main_loop
+    main_loop = asyncio.get_running_loop()
     await data_manager.start()
-    saved_token = get_setting('zerodha_access_token')
-    if settings.zerodha_api_key and settings.zerodha_api_secret and saved_token:
-        try:
-            broker = broker_factory.create_broker(BrokerType.ZERODHA, {
-                'api_key': settings.zerodha_api_key,
-                'api_secret': settings.zerodha_api_secret,
-                'access_token': saved_token,
-            })
-            if await broker.connect():
-                await broker.fetch_instruments()
-                data_manager.attach_broker(broker)
-                await broker.start_websocket()
-        except Exception:
-            logger.exception('Could not restore saved Zerodha market-data session')
     
     yield
     
     # Shutdown
     trading_scheduler.stop()
     await data_manager.stop()
+    main_loop = None
 
 
 app = FastAPI(
@@ -237,8 +226,10 @@ manager = ConnectionManager()
 
 
 # Register data manager callbacks
+main_loop = None
+
 def _on_tick(tick: TickData):
-    """Broadcast tick to subscribed clients"""
+    """Forward ticks from KiteTicker's worker thread to the FastAPI event loop."""
     message = json.dumps({
         'type': 'tick',
         'data': {
@@ -248,7 +239,8 @@ def _on_tick(tick: TickData):
             'timestamp': tick.timestamp.isoformat()
         }
     })
-    asyncio.create_task(manager.broadcast_to_symbol(tick.symbol, message))
+    if main_loop and not main_loop.is_closed():
+        asyncio.run_coroutine_threadsafe(manager.broadcast_to_symbol(tick.symbol, message), main_loop)
 
 import asyncio
 data_manager.on_tick = _on_tick
@@ -300,7 +292,6 @@ async def zerodha_callback(request_token: str = Query(...)):
     try:
         if not await broker.complete_login(request_token):
             return RedirectResponse(frontend + '/?zerodha=login_failed')
-        set_setting('zerodha_access_token', broker.access_token)
         await broker.fetch_instruments()
         data_manager.attach_broker(broker)
         ws_ok = await broker.start_websocket()
