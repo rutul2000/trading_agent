@@ -22,7 +22,7 @@ async function req(path: string, init?: RequestInit) {
 }
 
 // Helper functions for conditional rendering
-function renderSuggestions(suggestions: any[]) {
+function renderSuggestions(suggestions: any[], onSave: (suggestion: any) => void) {
   if (suggestions.length === 0) return null;
   return (
     <section className="panel">
@@ -31,7 +31,7 @@ function renderSuggestions(suggestions: any[]) {
       {suggestions.map((s, i) => (
         <div className="list-row" key={i}>
           <div><b>{s.name}</b><small>{s.basis} - {s.crossing} &gt; {s.action}</small></div>
-          <button className="tiny" onClick={() => saveSuggestion(s)}>Save &amp;amp; monitor</button>
+          <button className="tiny" onClick={() => onSave(s)}>Save &amp;amp; monitor</button>
         </div>
       ))}
     </section>
@@ -100,7 +100,7 @@ export default function Home() {
   const refresh = useCallback(async () => {
     try {
       const [c, l, s, o, p, a, st, str, br] = await Promise.all([
-        req(`/api/data/candles?symbol=${symbol}&amp;timeframe=${timeframe}&amp;limit=300`),
+        req(`/api/data/candles?symbol=${symbol}&timeframe=${timeframe}&limit=300`),
         req('/api/trendlines'),
         req('/api/signals'),
         req('/api/orders'),
@@ -133,7 +133,7 @@ export default function Home() {
 
   // Load indicators when symbol/timeframe changes
   useEffect(() => {
-    req(`/api/analysis/technical/indicators?symbol=${symbol}&amp;timeframe=${timeframe}&amp;limit=200`)
+    req(`/api/analysis/technical/indicators?symbol=${symbol}&timeframe=${timeframe}&limit=200`)
       .then(setIndicators)
       .catch(console.error);
   }, [symbol, timeframe]);
@@ -175,7 +175,7 @@ export default function Home() {
 
   const suggestLines = async () => {
     try {
-      const r = await req(`/api/trendlines/suggest?symbol=${symbol}&amp;timeframe=${timeframe}`);
+      const r = await req(`/api/trendlines/suggest?symbol=${symbol}&timeframe=${timeframe}`);
       setSuggestions(r.suggestions || []);
       setNotice(r.note || 'Trendline candidates generated. Review before saving.');
     } catch (e: any) {
@@ -198,7 +198,7 @@ export default function Home() {
   };
 
   const evaluateStrategy = async () => {
-    const r = await req(`/api/strategy/evaluate?symbol=${symbol}&amp;timeframe=${timeframe}&amp;quantity=1`, { method: 'POST' });
+    const r = await req(`/api/strategy/evaluate?symbol=${symbol}&timeframe=${timeframe}&quantity=1`, { method: 'POST' });
     setNotice(`Checked ${r.strategies_checked} strategies; ${r.results.length} signal(s).`);
     await refresh();
   };
@@ -307,7 +307,7 @@ export default function Home() {
             <span>Blue line = BUY rule  Amber line = SELL rule</span>
             <button className="secondary" onClick={advance}>+ Add demo candle &amp; evaluate</button>
           </div>
-      {renderSuggestions(suggestions)}
+      {renderSuggestions(suggestions, saveSuggestion)}
 
       {/* Indicators Panel */}
       {renderIndicators(indicators)}
@@ -570,7 +570,7 @@ export default function Home() {
       )}
 
       {notice && <div className="toast" onClick={() => setNotice('')}>{notice}</div>}
-      <footer>{React.createElement('span', null, FOOTER_TEXT)}</footer>
+      <footer><span>{FOOTER_TEXT}</span></footer>
     </main>
   );
 }
