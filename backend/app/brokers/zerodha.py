@@ -489,7 +489,7 @@ class ZerodhaBroker(BrokerBase):
                 "oi": tick.get("oi"),
                 "bid": tick["depth"]["buy"][0]["price"] if tick.get("depth", {}).get("buy") else 0,
                 "ask": tick["depth"]["sell"][0]["price"] if tick.get("depth", {}).get("sell") else 0,
-                "timestamp": datetime.now()
+                "timestamp": tick.get("exchange_timestamp") or tick.get("last_trade_time") or datetime.now()
             }
             self._emit_tick(data)
     
