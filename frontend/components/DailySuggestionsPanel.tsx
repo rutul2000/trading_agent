@@ -12,7 +12,10 @@ type Suggestion = {
 };
 type Result = {
   date: string; provider_connected: boolean; timeframe: string; scanned: number;
-  suggestions: Suggestion[]; message?: string; universe_note?: string; method?: string;
+  universe?: string; universe_count?: number; data_available?: number;
+  history_refresh_success?: number; history_refresh_attempted?: number;
+  cache_hit?: boolean; suggestions: Suggestion[]; message?: string;
+  universe_note?: string; method?: string;
   paper_trading: boolean; live_execution_enabled: boolean;
 };
 
@@ -22,10 +25,11 @@ export default function DailySuggestionsPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceRefresh = false) => {
     setLoading(true); setError('');
     try {
-      const response = await fetch(API + '/api/analysis/daily-suggestions?timeframe=' + timeframe, { cache: 'no-store' });
+      const query = new URLSearchParams({ timeframe, refresh: forceRefresh ? 'true' : 'false' });
+      const response = await fetch(API + '/api/analysis/daily-suggestions?' + query.toString(), { cache: 'no-store' });
       if (!response.ok) throw new Error(await response.text());
       setData(await response.json());
     } catch (e: any) { setError(e.message || 'Could not load suggestions.'); }
@@ -33,8 +37,8 @@ export default function DailySuggestionsPanel() {
   }, [timeframe]);
 
   useEffect(() => {
-    load();
-    const timer = window.setInterval(load, 30000);
+    load(false);
+    const timer = window.setInterval(() => load(false), 120000);
     return () => window.clearInterval(timer);
   }, [load]);
 
@@ -46,8 +50,8 @@ export default function DailySuggestionsPanel() {
     <section className="panel" style={{ margin: '0 24px 20px' }}>
       <div className="panel-head">
         <div>
-          <h2>Today's Stock Suggestions</h2>
-          <p>Ranked technical setups from recently updated instruments in your live watchlist.</p>
+          <h2>Today's Stock Suggestions · NIFTY 50</h2>
+          <p>Automatically refreshes the official NIFTY 50 constituents and scans available Kite CLI candles.</p>
         </div>
         <div className="actions">
           <select value={timeframe} onChange={e => setTimeframe(e.target.value)}>
@@ -55,18 +59,26 @@ export default function DailySuggestionsPanel() {
             <option value="15minute">Intraday · 15 min</option>
             <option value="day">Daily · Swing context</option>
           </select>
-          <button className="secondary" onClick={load} disabled={loading}>{loading ? 'Scanning…' : 'Refresh'}</button>
+          <button className="secondary" onClick={() => load(true)} disabled={loading}>{loading ? 'Scanning 50 stocks…' : 'Refresh scan'}</button>
         </div>
       </div>
       <div className="list-row" style={{flexWrap:'wrap', gap:10}}>
         <span className="pill good">BUY: {buys.length}</span>
         <span className="pill bad">SELL: {sells.length}</span>
         <span className="pill warn">HOLD: {holds.length}</span>
-        <span className="muted">Scanned: {data?.scanned ?? 0}</span>
-        <span className="muted">Auto-refresh: 30 sec</span>
+        <span className="muted">Eligible signals: {data?.scanned ?? 0}</span>
+        <span className="muted">Universe: {data?.universe_count ?? 50} stocks</span>
+        <span className="muted">Fresh data: {data?.data_available ?? 0}/{data?.universe_count ?? 50}</span>
       </div>
+      {loading && <p className="muted">Refreshing historical market data in small batches. The first scan may take a little time.</p>}
       {!data?.provider_connected && <p className="muted">{data?.message || 'Connect your market-data provider to generate suggestions.'}</p>}
       {error && <p className="muted">{error}</p>}
+      {data?.provider_connected && (
+        <p className="muted">
+          Kite CLI history refresh: {data.history_refresh_success ?? 0}/{data.history_refresh_attempted ?? 50} stocks returned candles.
+          {data.cache_hit ? ' Showing cached scan results.' : ' Scan completed.'}
+        </p>
+      )}
       {data?.suggestions?.length ? (
         <div className="table-wrap" style={{marginTop:12}}>
           <table>
@@ -84,7 +96,7 @@ export default function DailySuggestionsPanel() {
             </tbody>
           </table>
         </div>
-      ) : data?.provider_connected && <p className="empty">No eligible fresh candles found. Add NSE stocks to the live watchlist and wait for market data.</p>}
+      ) : data?.provider_connected && <p className="empty">No eligible fresh candles were available for scoring. Check the refresh results above; the scanner will not use demo or stale prices.</p>}
       <p className="muted" style={{marginTop:12}}>
         {data?.method || 'Rule-based technical scoring.'} {data?.universe_note || ''}
         {' '}Suggestions are research signals, not guaranteed predictions. Review liquidity, news, risk and price action before acting.
