@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import TradingChart from '../components/TradingChart';
 import LiveChart from '../components/LiveChart';
+import DailySuggestionsPanel from '../components/DailySuggestionsPanel';
 import type { Candle, Trendline } from '../components/TradingChart';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
@@ -88,7 +89,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [suggestions, setSuggestions] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<'chart' | 'analysis' | 'portfolio' | 'strategies' | 'brokers'>('chart');
+  const [activeTab, setActiveTab] = useState<'chart' | 'analysis' | 'portfolio' | 'strategies' | 'brokers' | 'suggestions'>('chart');
   
   // Analysis state
   const [fundamental, setFundamental] = useState<any>(null);
@@ -279,7 +280,10 @@ export default function Home() {
         <button className={`tab ${activeTab === 'portfolio' ? 'active' : ''}`} onClick={() => setActiveTab('portfolio')}>+ Portfolio</button>
         <button className={`tab ${activeTab === 'strategies' ? 'active' : ''}`} onClick={() => setActiveTab('strategies')}>+ Strategies</button>
         <button className={`tab ${activeTab === 'brokers' ? 'active' : ''}`} onClick={() => setActiveTab('brokers')}>+ Brokers</button>
+        <button className={`tab ${activeTab === 'suggestions' ? 'active' : ''}`} onClick={() => setActiveTab('suggestions')}>Today's Buy/Sell</button>
       </div>
+
+      {activeTab === 'suggestions' && <DailySuggestionsPanel />}
 
       {/* Chart Tab */}
       {activeTab === 'chart' && (
