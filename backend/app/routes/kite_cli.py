@@ -124,7 +124,7 @@ async def quote(symbols: str = Query("NSE:RELIANCE", min_length=3, max_length=12
             "symbol": symbol,
             "instrument_token": item.get("instrument_token"),
             "last_price": item.get("last_price"),
-            "net_change": item.get("net_change"),
+            "net_change": (float(item.get("last_price") or 0) - float(ohlc.get("close") or 0)) if ohlc.get("close") is not None else item.get("net_change"),
             "volume": item.get("volume"),
             "average_price": item.get("average_price"),
             "last_trade_time": item.get("last_trade_time"),
