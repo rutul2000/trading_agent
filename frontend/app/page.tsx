@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import TradingChart from '../components/TradingChart';
 import LiveChart from '../components/LiveChart';
 import DailySuggestionsPanel from '../components/DailySuggestionsPanel';
+import ZerodhaMarketPanel from '../components/ZerodhaMarketPanel';
 import type { Candle, Trendline } from '../components/TradingChart';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';

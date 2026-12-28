@@ -63,3 +63,9 @@ build/
 # Editor
 *.sublime-project
 *.sublime-workspace
+# Node.js dependencies - all directories
+node_modules/
+**/node_modules/
+
+# Python virtual environments
+.venv/
