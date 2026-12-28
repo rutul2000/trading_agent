@@ -31,6 +31,7 @@ from .analysis.composite.scorer import compute_composite_score
 from .strategies import StrategyRegistry, StrategyConfig, StrategyType, SignalAction
 from .execution import paper_engine, risk_manager, portfolio_tracker
 from .scheduler import trading_scheduler
+from .routes.daily_suggestions import router as daily_suggestions_router
 
 
 # ==================== Lifespan ====================
@@ -63,6 +64,8 @@ app = FastAPI(
     description='Multi-broker paper trading platform with comprehensive analysis',
     lifespan=lifespan
 )
+
+app.include_router(daily_suggestions_router)
 
 app.add_middleware(
     CORSMiddleware,
