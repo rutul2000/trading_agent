@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import TradingChart from '../components/TradingChart';
 import LiveChart from '../components/LiveChart';
 import DailySuggestionsPanel from '../components/DailySuggestionsPanel';
-import ZerodhaMarketPanel from '../components/ZerodhaMarketPanel';
+import KiteCliDashboard from '../components/KiteCliDashboard';
 import type { Candle, Trendline } from '../components/TradingChart';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
@@ -272,7 +272,7 @@ export default function Home() {
         <div className="metric"><span>Brokers</span><b>{Object.values(brokers).filter(b => b.connected).length}/{Object.keys(brokers).length || 4}</b></div>
       </section>
 
-      <ZerodhaMarketPanel />
+      <KiteCliDashboard />
 
       {/* Tabs */}
       <div className="tabs" style={{padding: '0 24px'}}>

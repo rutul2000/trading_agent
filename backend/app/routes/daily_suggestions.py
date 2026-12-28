@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query
 from ..db import get_connection
 from ..data.manager import data_manager
 from ..brokers.factory import broker_factory, BrokerType
+from .kite_cli import active_cli_streams
 
 router = APIRouter(prefix="/api/analysis", tags=["daily-suggestions"])
 
@@ -46,8 +47,8 @@ def daily_suggestions(
     limit: int = Query(100, ge=30, le=300),
 ):
     broker = broker_factory.get_broker(BrokerType.ZERODHA)
-    connected = bool(broker and broker.is_connected)
-    live_symbols = set(data_manager._quote_cache.keys())
+    connected = bool(broker and broker.is_connected) or bool(active_cli_streams)
+    live_symbols = set(data_manager._quote_cache.keys()) | set(active_cli_streams)
     if not connected:
         return {
             "date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
@@ -66,7 +67,7 @@ def daily_suggestions(
                 "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
                 (live_symbol, timeframe, limit),
             ).fetchall()
-            if not rows and live_symbol != symbol:
+            if not rows and live_symbol != symbol and live_symbol not in active_cli_streams:
                 rows = con.execute(
                     "SELECT time, open, high, low, close, volume FROM candles "
                     "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
