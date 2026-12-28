@@ -14,7 +14,7 @@ from .config import settings
 from .brokers.factory import broker_factory
 from .data.manager import data_manager
 from .execution.paper import paper_engine
-from .execution.risk import risk_manager
+from .execution.risk import risk_manager, RiskLevel
 from .execution.portfolio import portfolio_tracker
 from .db import get_connection, now_ts
 
