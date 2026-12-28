@@ -169,12 +169,8 @@ async def daily_suggestions(
                 "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
                 (f"NSE:{symbol}", timeframe, limit),
             ).fetchall()
-            if not rows:
-                rows = con.execute(
-                    "SELECT time, open, high, low, close, volume FROM candles "
-                    "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
-                    (symbol, timeframe, limit),
-                ).fetchall()
+            # Do not fall back to bare symbols: those may contain synthetic seed_demo() candles.
+            # Only candles explicitly written by the Kite CLI history route are eligible.
             if rows:
                 rows_by_symbol[symbol] = [dict(row) for row in reversed(rows)]
 
