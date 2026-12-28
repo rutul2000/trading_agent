@@ -120,7 +120,7 @@ async def market_universe(preset: str = Query("ALL"), refresh: bool = Query(Fals
 @router.get("/daily-suggestions")
 async def daily_suggestions(
     timeframe: str = Query("5minute",pattern="^(5minute|15minute|day)$"),
-    universe: str = Query("NIFTY50",pattern="^(NIFTY50|NIFTY100|NIFTY500|TRENDING|ALL)$"),
+    universe: str = Query("NIFTY50",pattern="^(NIFTY50|NIFTY100|NIFTY500|TRENDING|FNO|ALL)$"),
     limit: int = Query(100,ge=30,le=300), refresh: bool = Query(False)):
     try:
         status=await cli_status()
