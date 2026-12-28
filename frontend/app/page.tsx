@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import TradingChart from '../components/TradingChart';
 import LiveChart from '../components/LiveChart';
 import DailySuggestionsPanel from '../components/DailySuggestionsPanel';
+import ZerodhaMarketPanel from '../components/ZerodhaMarketPanel';
 import type { Candle, Trendline } from '../components/TradingChart';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
@@ -32,7 +33,7 @@ function renderSuggestions(suggestions: any[], onSave: (suggestion: any) => void
       {suggestions.map((s, i) => (
         <div className="list-row" key={i}>
           <div><b>{s.name}</b><small>{s.basis} - {s.crossing} &gt; {s.action}</small></div>
-          <button className="tiny" onClick={() => onSave(s)}>Save &amp;amp; monitor</button>
+          <button className="tiny" onClick={() => onSave(s)}>Save &amp; monitor</button>
         </div>
       ))}
     </section>
@@ -71,7 +72,7 @@ export default function Home() {
   const [account, setAccount] = useState<Account | null>(null);
   const [brokers, setBrokers] = useState<BrokerStatus>({});
   const [indicators, setIndicators] = useState<Record<string, IndicatorResult>>({});
-  
+
   // UI state
   const [drawing, setDrawing] = useState(false);
   const [pending, setPending] = useState<{ time: number; price: number } | null>(null);
@@ -90,14 +91,14 @@ export default function Home() {
   const [notice, setNotice] = useState('');
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'chart' | 'analysis' | 'portfolio' | 'strategies' | 'brokers' | 'suggestions'>('chart');
-  
+
   // Analysis state
   const [fundamental, setFundamental] = useState<any>(null);
   const [optionsData, setOptionsData] = useState<any>(null);
   const [breadthData, setBreadthData] = useState<any>(null);
   const [sentimentData, setSentimentData] = useState<any>(null);
   const [compositeScore, setCompositeScore] = useState<any>(null);
-  
+
   const refresh = useCallback(async () => {
     try {
       const [c, l, s, o, p, a, st, str, br] = await Promise.all([
@@ -313,12 +314,10 @@ export default function Home() {
             <span>Blue line = BUY rule  Amber line = SELL rule</span>
             <button className="secondary" onClick={advance}>+ Add demo candle &amp; evaluate</button>
           </div>
-      {renderSuggestions(suggestions, saveSuggestion)}
-
-      {/* Indicators Panel */}
-      {renderIndicators(indicators)}
-      </section>
-        )}
+          {renderSuggestions(suggestions, saveSuggestion)}
+          {renderIndicators(indicators)}
+        </section>
+      )}
 
       {/* Analysis Tab */}
       {activeTab === 'analysis' && (
@@ -337,7 +336,7 @@ export default function Home() {
             {optionsData ? (
               <pre style={{fontSize: 11, overflow: 'auto'}}>{JSON.stringify(optionsData, null, 2)}</pre>
             ) : (
-              <p className="muted">Option chain analysis: PCR, Max Pain, IV Rank, Greeks, Strategy suggestions.</p>
+              <p className="muted">Options chain analysis: PCR, Max Pain, IV Rank, Greeks, Strategy suggestions.</p>
             )}
           </div>
 
@@ -542,11 +541,11 @@ export default function Home() {
 
           <div className="panel">
             <h2>Execution Controls</h2>
-            <p className="muted">Paper trading simulator +? no live broker orders.</p>
+            <p className="muted">Paper trading simulator - no live broker orders.</p>
             <div className="control"><div><b>Automatic paper execution</b><small>Execute validated signals in the simulator</small></div><span className={`pill ${settings.auto_execute === 'true' ? 'good' : 'warn'}`}>{settings.auto_execute === 'true' ? 'ON' : 'OFF'}</span></div>
             <div className="control"><div><b>Manual override / emergency stop</b><small>{settings.manual_pause === 'true' ? 'New entries are paused' : 'New validated entries may execute'}</small></div><button className={settings.manual_pause === 'true' ? '' : 'danger'} onClick={toggle}>{settings.manual_pause === 'true' ? 'Resume' : 'Pause entries'}</button></div>
             <div className="control"><div><b>Live broker execution</b><small>Configure brokers in Brokers tab</small></div><span className="pill warn">PAPER ONLY</span></div>
-            <button className="secondary full" onClick={evalLines} disabled={busy}>{busy ? 'Evaluating+' : 'Evaluate trendline crossings now'}</button>
+            <button className="secondary full" onClick={evalLines} disabled={busy}>{busy ? 'Evaluating...' : 'Evaluate trendline crossings now'}</button>
           </div>
         </section>
       )}
@@ -558,7 +557,7 @@ export default function Home() {
             <h2>Active Trendlines</h2>
             {lines.length === 0 ? <p className="empty">No trendlines yet. Draw one on the chart.</p> : lines.map(l => (
               <div className="list-row" key={l.id}>
-                <div><b>#{l.id} {l.name}</b><small>{l.crossing.toUpperCase()} +? {l.action}  {l.trigger_mode}  {l.confirmation}</small></div>
+                <div><b>#{l.id} {l.name}</b><small>{l.crossing.toUpperCase()} - {l.action}  {l.trigger_mode}  {l.confirmation}</small></div>
                 <button className="tiny" onClick={async () => { await req(`/api/trendlines/${l.id}/toggle`, { method: 'PATCH' }); refresh(); }}>{l.enabled ? 'Disable' : 'Enable'}</button>
                 <button className="tiny danger-text" onClick={async () => { await req(`/api/trendlines/${l.id}`, { method: 'DELETE' }); refresh(); }}>Delete</button>
               </div>
@@ -586,7 +585,7 @@ export default function Home() {
 // Mock StrategyRegistry for frontend templates
 const StrategyRegistry = {
   getTemplates: () => ({
-    EMA_RSI_Volume: { name: 'EMA RSI Volume', description: 'EMA crossover with RSI &amp; volume', type: 'technical', parameters: { ema_fast: 9, ema_slow: 21, rsi_period: 14, rsi_buy: 55, rsi_sell: 45 } },
+    EMA_RSI_Volume: { name: 'EMA RSI Volume', description: 'EMA crossover with RSI & volume', type: 'technical', parameters: { ema_fast: 9, ema_slow: 21, rsi_period: 14, rsi_buy: 55, rsi_sell: 45 } },
     MACD_Crossover: { name: 'MACD Crossover', description: 'MACD line crosses signal line', type: 'technical', parameters: { fast: 12, slow: 26, signal: 9 } },
     Bollinger_Mean_Reversion: { name: 'Bollinger Mean Reversion', description: 'Buy at lower band, sell at upper', type: 'technical', parameters: { period: 20, std_dev: 2 } },
     SuperTrend: { name: 'SuperTrend', description: 'ATR-based trend following', type: 'technical', parameters: { period: 10, multiplier: 3 } },
@@ -594,21 +593,3 @@ const StrategyRegistry = {
     Composite_Alpha: { name: 'Composite Alpha', description: 'Multi-factor composite', type: 'multi_factor', parameters: {} },
   })
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
