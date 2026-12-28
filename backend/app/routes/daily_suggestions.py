@@ -3,6 +3,7 @@
 This endpoint never places orders. It only scores symbols for review in the dashboard.
 """
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Query
 from ..db import get_connection
 from ..data.manager import data_manager
@@ -49,7 +50,7 @@ def daily_suggestions(
     live_symbols = set(data_manager._quote_cache.keys())
     if not connected:
         return {
-            "date": datetime.now(timezone.utc).date().isoformat(),
+            "date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
             "provider_connected": False, "timeframe": timeframe,
             "scanned": 0, "suggestions": [],
             "message": "Connect the market-data provider and add NSE stocks to the live watchlist. No demo prices are used for recommendations.",
@@ -75,7 +76,8 @@ def daily_suggestions(
                 rows_by_symbol[symbol] = [dict(r) for r in reversed(rows)]
 
     suggestions = []
-    now_epoch = int(datetime.now(timezone.utc).timestamp())
+    now_local = datetime.now(ZoneInfo("Asia/Kolkata"))
+    now_epoch = int(now_local.timestamp())
     for symbol, candles in rows_by_symbol.items():
         if len(candles) < 30:
             continue
@@ -84,8 +86,9 @@ def daily_suggestions(
         last = candles[-1]
         age_seconds = max(0, now_epoch - int(last["time"]))
         # Reject stale or synthetic seed candles rather than presenting them as today's signals.
-        max_age = 2 * 86400 if timeframe == "day" else 45 * 60
-        if age_seconds > max_age:
+        max_age = 7 * 86400 if timeframe == "day" else 24 * 3600
+        candle_local_date = datetime.fromtimestamp(int(last["time"]), ZoneInfo("Asia/Kolkata")).date()
+        if age_seconds > max_age or (timeframe != "day" and candle_local_date != now_local.date()):
             continue
         ema9, ema21 = _ema(closes, 9), _ema(closes, 21)
         rsi = _rsi(closes, 14)
