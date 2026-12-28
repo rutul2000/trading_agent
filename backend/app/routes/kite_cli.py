@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconn
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/kite-cli", tags=["kite-cli"])
+active_cli_streams: set[str] = set()
 
 _SYMBOL_RE = re.compile(r"^(NSE|BSE|NFO|BFO|CDS|BCD|MCX):([A-Z0-9&_-]{1,40})$")
 _ALLOWED_INTERVALS = {"minute", "3minute", "5minute", "10minute", "15minute", "30minute", "60minute", "day"}
@@ -182,6 +183,15 @@ async def history(
         except (KeyError, TypeError, ValueError, IndexError):
             continue
     candles.sort(key=lambda item: item["time"])
+    if candles:
+        from ..db import get_connection
+        with get_connection() as con:
+            con.executemany(
+                "INSERT OR REPLACE INTO candles (symbol, timeframe, time, open, high, low, close, volume) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [(normalized, interval if interval != "minute" else "1minute", c["time"], c["open"],
+                  c["high"], c["low"], c["close"], c["volume"]) for c in candles],
+            )
     return {
         "symbol": normalized, "interval": interval, "candles": candles,
         "provider": "zerodha_kite_cli", "source": "historical_market_data",
@@ -212,6 +222,7 @@ async def cli_tick_stream(websocket: WebSocket, symbol: str = "NSE:RELIANCE"):
                 while await proc.stderr.readline():
                     pass
         stderr_task = asyncio.create_task(drain_stderr())
+        active_cli_streams.add(normalized)
         await websocket.send_json({"type": "provider", "provider": "zerodha_kite_cli", "symbol": normalized})
         while proc.stdout:
             line = await proc.stdout.readline()
@@ -220,7 +231,18 @@ async def cli_tick_stream(websocket: WebSocket, symbol: str = "NSE:RELIANCE"):
             try:
                 tick = json.loads(line.decode("utf-8", errors="replace"))
                 epoch = tick.get("exchange_time") or tick.get("last_trade_time")
-                timestamp = datetime.fromtimestamp(float(epoch)).astimezone().isoformat() if epoch else datetime.now().astimezone().isoformat()
+                tick_datetime = datetime.fromtimestamp(float(epoch)).astimezone() if epoch else datetime.now().astimezone()
+                timestamp = tick_datetime.isoformat()
+                # Feed the same live cache/candle store used by existing analysis endpoints.
+                from ..data.manager import data_manager
+                data_manager._handle_tick({
+                    "symbol": normalized,
+                    "token": int(tick.get("instrument_token") or 0),
+                    "ltp": float(tick.get("last_price") or 0),
+                    "volume": int(tick.get("volume") or 0),
+                    "timestamp": tick_datetime,
+                    "oi": tick.get("oi"),
+                })
                 await websocket.send_json({
                     "type": "tick",
                     "data": {
@@ -243,6 +265,7 @@ async def cli_tick_stream(websocket: WebSocket, symbol: str = "NSE:RELIANCE"):
     except Exception:
         logger.exception("Kite CLI tick stream failed")
     finally:
+        active_cli_streams.discard(normalized)
         if proc and proc.returncode is None:
             proc.terminate()
             try:
