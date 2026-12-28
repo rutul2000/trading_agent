@@ -77,6 +77,7 @@ export default function Home() {
   const [drawing, setDrawing] = useState(false);
   const [pending, setPending] = useState<{ time: number; price: number } | null>(null);
   const [symbol, setSymbol] = useState('RELIANCE');
+  const [nseSymbols, setNseSymbols] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState('5minute');
   const [crossing, setCrossing] = useState('below');
   const [action, setAction] = useState('BUY');
@@ -126,6 +127,13 @@ export default function Home() {
       setStatus('Backend unavailable: ' + e.message);
     }
   }, [symbol, timeframe]);
+
+  useEffect(() => {
+    fetch(API + '/api/analysis/universe', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('NSE universe unavailable')))
+      .then(data => setNseSymbols(Array.isArray(data.symbols) ? data.symbols : []))
+      .catch(err => console.error('NSE universe:', err));
+  }, []);
 
   useEffect(() => {
     refresh();
@@ -281,7 +289,7 @@ export default function Home() {
         <button className={`tab ${activeTab === 'portfolio' ? 'active' : ''}`} onClick={() => setActiveTab('portfolio')}>+ Portfolio</button>
         <button className={`tab ${activeTab === 'strategies' ? 'active' : ''}`} onClick={() => setActiveTab('strategies')}>+ Strategies</button>
         <button className={`tab ${activeTab === 'brokers' ? 'active' : ''}`} onClick={() => setActiveTab('brokers')}>+ Brokers</button>
-        <button className={`tab ${activeTab === 'suggestions' ? 'active' : ''}`} onClick={() => setActiveTab('suggestions')}>Today's Buy/Sell</button>
+        <button className={`tab ${activeTab === 'suggestions' ? 'active' : ''}`} onClick={() => setActiveTab('suggestions')}>All NSE Scanner</button>
       </div>
 
       {activeTab === 'suggestions' && <DailySuggestionsPanel />}
@@ -296,7 +304,7 @@ export default function Home() {
             </div>
             <div className="actions">
               <select value={symbol} onChange={e => setSymbol(e.target.value)}>
-                <option>RELIANCE</option><option>INFY</option><option>TCS</option><option>HDFCBANK</option><option>NIFTY</option>
+                {(nseSymbols.length ? nseSymbols : ['RELIANCE','INFY','TCS','HDFCBANK']).map(item => <option key={item} value={item}>{item}</option>)}
               </select>
               <select value={timeframe} onChange={e => setTimeframe(e.target.value)}>
                 <option value="1minute">1 minute</option><option value="5minute">5 minutes</option>
