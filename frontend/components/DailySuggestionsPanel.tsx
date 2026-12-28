@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
 
-type Universe = 'NIFTY50'|'NIFTY100'|'NIFTY500'|'TRENDING'|'ALL';
+type Universe = 'NIFTY50'|'NIFTY100'|'NIFTY500'|'TRENDING'|'FNO'|'ALL';
 type Suggestion = { symbol:string; action:'BUY'|'SELL'|'HOLD'; score:number; confidence:number; price:number; rsi:number; relative_volume:number; stop_loss_reference:number; target_reference:number; reasons:string[]; candle_time:number; };
 type Result = { provider_connected:boolean; timeframe:string; universe:string; universe_name?:string; universe_count?:number; scanned:number; processed?:number; progress_percent?:number; scan_complete?:boolean; data_available?:number; history_refresh_success?:number; history_refresh_attempted?:number; buy_count?:number; sell_count?:number; hold_count?:number; suggestions:Suggestion[]; message?:string; universe_note?:string; method?:string; paper_trading:boolean; live_execution_enabled:boolean; };
 
@@ -12,7 +12,7 @@ const UNIVERSES:{value:Universe;label:string;description:string}[]=[
   {value:'NIFTY100',label:'NIFTY 100',description:'Broader large-cap coverage'},
   {value:'NIFTY500',label:'NIFTY 500',description:'Broad diversified index coverage'},
   {value:'TRENDING',label:'Trending Stocks',description:'Ranked momentum and relative-volume candidates from NIFTY 500'},
-  {value:'ALL',label:'All NSE Stocks',description:'All eligible NSE EQ-series listed equities'},
+  {value:'FNO',label:'F&O Stocks',description:'NSE EQ stocks with currently listed equity-derivative contracts'},\n  {value:'ALL',label:'All NSE Stocks',description:'All eligible NSE EQ-series listed equities'},
 ];
 
 export default function DailySuggestionsPanel(){
