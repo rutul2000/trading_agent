@@ -22,6 +22,7 @@ type Props = {
   timeframe: string;
   initialCandles: LiveCandle[];
   onCandleUpdate?: (candle: LiveCandle) => void;
+  wsPath?: string;
 };
 
 const timeframeSeconds: Record<string, number> = {
@@ -29,7 +30,7 @@ const timeframeSeconds: Record<string, number> = {
   '15minute': 900, '30minute': 1800, '60minute': 3600, day: 86400,
 };
 
-export default function LiveChart({ symbol, timeframe, initialCandles, onCandleUpdate }: Props) {
+export default function LiveChart({ symbol, timeframe, initialCandles, onCandleUpdate, wsPath }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<any>(null);
@@ -79,7 +80,7 @@ export default function LiveChart({ symbol, timeframe, initialCandles, onCandleU
     let stopped = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
-    const wsUrl = API.replace(/^http/, 'ws') + '/api/data/ws?symbol=' + encodeURIComponent(symbol);
+    const wsUrl = API.replace(/^http/, 'ws') + (wsPath || ('/api/data/ws?symbol=' + encodeURIComponent(symbol)));
 
     const connect = () => {
       if (stopped) return;
@@ -132,7 +133,7 @@ export default function LiveChart({ symbol, timeframe, initialCandles, onCandleU
       wsRef.current = null;
       setConnected(false);
     };
-  }, [symbol, timeframe, onCandleUpdate]);
+  }, [symbol, timeframe, onCandleUpdate, wsPath]);
 
   return (
     <div>
