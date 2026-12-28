@@ -10,13 +10,11 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
 from ..db import get_connection
-from ..brokers.factory import broker_factory, BrokerType
-from ..data.manager import data_manager
 from ..market_universe import get_nifty50_universe
-from .kite_cli import active_cli_streams, cli_status, history
+from .kite_cli import cli_status, history
 
 router = APIRouter(prefix="/api/analysis", tags=["daily-suggestions"])
 _SCAN_CACHE: dict[tuple[str, int], dict] = {}
