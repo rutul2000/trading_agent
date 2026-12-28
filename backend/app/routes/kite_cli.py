@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import logging
 import os
 import re
@@ -35,40 +36,44 @@ def _validate_symbol(symbol: str) -> str:
 
 
 async def _run_json(*args: str, timeout: int = 20) -> Any:
-    """Run a fixed, read-only CLI command without a shell."""
+    """Run a fixed, read-only CLI command in a worker thread.
+
+    asyncio's Windows selector event loop does not implement subprocess
+    transports. subprocess.run in a worker thread works with every Windows
+    event-loop policy and keeps the FastAPI event loop responsive.
+    """
     try:
-        proc = await asyncio.create_subprocess_exec(
-            _binary(), "--json", *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            [_binary(), "--json", *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            shell=False,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except FileNotFoundError:
         raise HTTPException(503, "Kite CLI executable not found. Set KITE_CLI_PATH or add kite.exe to PATH.")
-    except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except Exception:
-            pass
+    except subprocess.TimeoutExpired:
         raise HTTPException(504, "Kite CLI command timed out.")
     except OSError as exc:
         logger.warning("Kite CLI process could not start: %s", exc)
         raise HTTPException(503, "Could not start Kite CLI.")
+
     if proc.returncode != 0:
         # Never return stdout/stderr wholesale: CLI error payloads can contain account context.
         try:
-            payload = json.loads(stdout.decode("utf-8", errors="replace"))
+            payload = json.loads(proc.stdout or "{}")
             message = payload.get("error", {}).get("message", "Kite CLI command failed")
         except Exception:
             message = "Kite CLI command failed"
         raise HTTPException(502, str(message)[:240])
-    raw = stdout.decode("utf-8", errors="replace").strip()
+    raw = (proc.stdout or "").strip()
     if not raw:
         return {}
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
-        # Streaming is handled separately; regular --json commands must return JSON.
         raise HTTPException(502, "Kite CLI returned an invalid JSON response.")
 
 
@@ -211,21 +216,24 @@ async def cli_tick_stream(websocket: WebSocket, symbol: str = "NSE:RELIANCE"):
     proc = None
     stderr_task = None
     try:
-        proc = await asyncio.create_subprocess_exec(
-            _binary(), "--json", "stream", "ticks", normalized,
-            "--mode", "full", "--limit", "0", "--timeout-seconds", "0",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        proc = await asyncio.to_thread(
+            subprocess.Popen,
+            [_binary(), "--json", "stream", "ticks", normalized,
+             "--mode", "full", "--limit", "0", "--timeout-seconds", "0"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            shell=False,
+            bufsize=1,
         )
         async def drain_stderr():
             if proc and proc.stderr:
-                while await proc.stderr.readline():
+                while await asyncio.to_thread(proc.stderr.readline):
                     pass
         stderr_task = asyncio.create_task(drain_stderr())
         active_cli_streams.add(normalized)
         await websocket.send_json({"type": "provider", "provider": "zerodha_kite_cli", "symbol": normalized})
         while proc.stdout:
-            line = await proc.stdout.readline()
+            line = await asyncio.to_thread(proc.stdout.readline)
             if not line:
                 break
             try:
@@ -266,13 +274,13 @@ async def cli_tick_stream(websocket: WebSocket, symbol: str = "NSE:RELIANCE"):
         logger.exception("Kite CLI tick stream failed")
     finally:
         active_cli_streams.discard(normalized)
-        if proc and proc.returncode is None:
+        if proc and proc.poll() is None:
             proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), timeout=3)
-            except asyncio.TimeoutError:
+                await asyncio.to_thread(proc.wait, timeout=3)
+            except subprocess.TimeoutExpired:
                 proc.kill()
-                await proc.wait()
+                await asyncio.to_thread(proc.wait)
         if stderr_task:
             stderr_task.cancel()
         try:
