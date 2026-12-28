@@ -67,7 +67,7 @@ def daily_suggestions(
                 "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
                 (live_symbol, timeframe, limit),
             ).fetchall()
-            if not rows and live_symbol != symbol:
+            if not rows and live_symbol != symbol and live_symbol not in active_cli_streams:
                 rows = con.execute(
                     "SELECT time, open, high, low, close, volume FROM candles "
                     "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
