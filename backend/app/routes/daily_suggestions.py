@@ -140,7 +140,7 @@ def daily_suggestions(
         })
     suggestions.sort(key=lambda x: (x["action"] != "BUY", -x["score"] if x["action"] == "BUY" else x["score"]))
     return {
-        "date": datetime.now(timezone.utc).date().isoformat(),
+        "date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),
         "provider_connected": connected, "timeframe": timeframe,
         "scanned": len(suggestions), "suggestions": suggestions,
         "universe_note": "Scans only symbols with recent candles in your live watchlist; it is not a full NSE-market scan.",
