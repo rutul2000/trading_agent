@@ -32,6 +32,7 @@ from .strategies import StrategyRegistry, StrategyConfig, StrategyType, SignalAc
 from .execution import paper_engine, risk_manager, portfolio_tracker
 from .scheduler import trading_scheduler
 from .routes.daily_suggestions import router as daily_suggestions_router
+from .routes.kite_cli import router as kite_cli_router
 
 
 # ==================== Lifespan ====================
@@ -66,6 +67,7 @@ app = FastAPI(
 )
 
 app.include_router(daily_suggestions_router)
+app.include_router(kite_cli_router)
 
 app.add_middleware(
     CORSMiddleware,
