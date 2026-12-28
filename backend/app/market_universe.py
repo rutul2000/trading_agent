@@ -10,7 +10,7 @@ import httpx
 from fastapi import HTTPException
 
 NSE_EQUITY_CSV_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
-INDEX_CSV_URLS = {
+FNO_CSV_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"\nINDEX_CSV_URLS = {
     "NIFTY50": "https://nsearchives.nseindia.com/content/indices/ind_nifty50list.csv",
     "NIFTY100": "https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv",
     "NIFTY500": "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
@@ -62,7 +62,7 @@ async def get_market_universe(preset: str = "ALL", force_refresh: bool = False) 
         # momentum/volume candidates after processing the official constituents.
         url, minimum, expected, name = INDEX_CSV_URLS["NIFTY500"], 450, 500, "TRENDING_NIFTY500"
     else:
-        raise HTTPException(status_code=400, detail="Unsupported universe. Use NIFTY50, NIFTY100, NIFTY500, TRENDING or ALL.")
+        raise HTTPException(status_code=400, detail="Unsupported universe. Use NIFTY50, NIFTY100, NIFTY500, TRENDING, FNO or ALL.")
 
     now = time.time()
     cached = _cache.get(key)
