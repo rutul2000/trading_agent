@@ -10,7 +10,8 @@ import httpx
 from fastapi import HTTPException
 
 NSE_EQUITY_CSV_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
-FNO_CSV_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"\nINDEX_CSV_URLS = {
+FNO_CSV_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
+INDEX_CSV_URLS = {
     "NIFTY50": "https://nsearchives.nseindia.com/content/indices/ind_nifty50list.csv",
     "NIFTY100": "https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv",
     "NIFTY500": "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
