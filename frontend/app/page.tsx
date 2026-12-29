@@ -40,6 +40,19 @@ function renderSuggestions(suggestions: any[], onSave: (suggestion: any) => void
   );
 }
 
+function formatIndicatorValue(value: unknown): string {
+  if (value === null || value === undefined) return 'N/A';
+  if (typeof value === 'number') return Number.isFinite(value) ? value.toFixed(2) : 'N/A';
+  if (typeof value === 'string' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) return value.map(formatIndicatorValue).join(', ');
+  if (typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, nested]) => `${key}: ${formatIndicatorValue(nested)}`)
+      .join(' · ');
+  }
+  return String(value);
+}
+
 function renderIndicators(indicators: Record<string, IndicatorResult>) {
   if (Object.keys(indicators).length === 0) return null;
   return (
@@ -50,7 +63,7 @@ function renderIndicators(indicators: Record<string, IndicatorResult>) {
           <div key={name} className="list-row" style={{padding: '12px', background: 'var(--bg)', borderRadius: '8px', border: '1px solid var(--border)'}}>
             <div>
               <b>{name}</b>
-              <small>{ind.signal.toUpperCase()} - {typeof ind.value === 'number' ? ind.value.toFixed(2) : ind.value}</small>
+              <small>{ind.signal.toUpperCase()} - {formatIndicatorValue(ind.value)}</small>
             </div>
             <span className={`pill ${ind.signal === 'bullish' ? 'good' : ind.signal === 'bearish' ? 'bad' : 'warn'}`}>
               {ind.signal}
