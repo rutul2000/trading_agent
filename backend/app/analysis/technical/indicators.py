@@ -246,8 +246,8 @@ class TechnicalIndicators:
         fib = self._fibonacci_retracements(high, low)
         if fib:
             out["FIBONACCI"] = self._result("FIBONACCI", fib, metadata={"current_price": self._last(close)})
-        recent_high = self._finite(high.tail(20).max())
-        recent_low = self._finite(low.tail(20).min())
+        recent_high = _finite(high.tail(20).max())
+        recent_low = _finite(low.tail(20).min())
         out["RECENT_HIGH_20"] = self._result("RECENT_HIGH_20", recent_high)
         out["RECENT_LOW_20"] = self._result("RECENT_LOW_20", recent_low)
         return out
