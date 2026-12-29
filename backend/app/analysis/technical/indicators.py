@@ -77,17 +77,31 @@ class TechnicalIndicators:
         high = df['high']
         low = df['low']
         
-        # Moving Averages
+        # Moving Averages. A series can be non-empty while its latest value
+        # is NaN (for example, SMA_200 with fewer than 200 candles).
         for period in [5, 9, 10, 20, 21, 50, 100, 200]:
             sma = self._sma(close, period)
             ema = self._ema(close, period)
+
+            sma_value = sma.iloc[-1] if isinstance(sma, pd.Series) and not sma.empty else None
+            ema_value = ema.iloc[-1] if isinstance(ema, pd.Series) and not ema.empty else None
+
+            if sma_value is not None and not pd.notna(sma_value):
+                sma_value = None
+            if ema_value is not None and not pd.notna(ema_value):
+                ema_value = None
+
             results[f'SMA_{period}'] = IndicatorResult(
-                f'SMA_{period}', sma.iloc[-1] if not sma.empty else None,
-                self._ma_signal(close.iloc[-1], sma.iloc[-1]) if not sma.empty else TrendDirection.NEUTRAL
+                f'SMA_{period}',
+                float(sma_value) if sma_value is not None else None,
+                self._ma_signal(float(close.iloc[-1]), float(sma_value))
+                if sma_value is not None else TrendDirection.NEUTRAL
             )
             results[f'EMA_{period}'] = IndicatorResult(
-                f'EMA_{period}', ema.iloc[-1] if not ema.empty else None,
-                self._ma_signal(close.iloc[-1], ema.iloc[-1]) if not ema.empty else TrendDirection.NEUTRAL
+                f'EMA_{period}',
+                float(ema_value) if ema_value is not None else None,
+                self._ma_signal(float(close.iloc[-1]), float(ema_value))
+                if ema_value is not None else TrendDirection.NEUTRAL
             )
         
         # EMA Crossovers
@@ -356,9 +370,18 @@ class TechnicalIndicators:
     # ==================== Core Indicator Implementations ====================
     
     def _sma(self, series: pd.Series, period: int) -> pd.Series:
+        """Calculate SMA and fall back safely when pandas-ta cannot produce one."""
         if HAS_PANDAS_TA:
-            return ta.sma(series, length=period)
-        return series.rolling(window=period).mean()
+            try:
+                result = ta.sma(series, length=period)
+                if isinstance(result, pd.Series):
+                    return result
+            except Exception:
+                # Keep the indicator engine operational if the optional library
+                # rejects an input or period.
+                pass
+
+        return series.rolling(window=period, min_periods=period).mean()
     
     def _ema(self, series: pd.Series, period: int) -> pd.Series:
         if HAS_PANDAS_TA:
