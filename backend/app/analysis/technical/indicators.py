@@ -151,10 +151,13 @@ class TechnicalIndicators:
         
         # Parabolic SAR
         psar = self._psar(high, low, close)
-        if not psar.empty:
+        if isinstance(psar, pd.DataFrame):
+            psar = psar.bfill(axis=1).iloc[:, 0] if not psar.empty else pd.Series(dtype=float)
+        if isinstance(psar, pd.Series) and not psar.dropna().empty:
+            psar_value = float(psar.dropna().iloc[-1])
             results['PSAR'] = IndicatorResult(
-                'PSAR', psar.iloc[-1],
-                TrendDirection.BULLISH if close.iloc[-1] > psar.iloc[-1] else TrendDirection.BEARISH
+                'PSAR', psar_value,
+                TrendDirection.BULLISH if float(close.iloc[-1]) > psar_value else TrendDirection.BEARISH
             )
         
         return results
@@ -529,13 +532,34 @@ class TechnicalIndicators:
             # the complete technical-indicator endpoint.
             return None
     
-    def _psar(self, high: pd.Series, low: pd.Series, close: pd.Series, 
+    def _psar(self, high: pd.Series, low: pd.Series, close: pd.Series,
               af: float = 0.02, max_af: float = 0.2) -> pd.Series:
+        """Return one PSAR value per candle across pandas-ta output variants."""
         if HAS_PANDAS_TA:
-            return ta.psar(high, low, close, af=af, max_af=max_af)
+            try:
+                result = ta.psar(high, low, close, af=af, max_af=max_af)
+                if isinstance(result, pd.DataFrame) and not result.empty:
+                    # pandas-ta returns separate long and short PSAR columns.
+                    # Exactly one side is populated for each candle.
+                    psar_columns = [
+                        column for column in result.columns
+                        if str(column).startswith(("PSARl_", "PSARs_"))
+                    ]
+                    if psar_columns:
+                        return result[psar_columns].bfill(axis=1).iloc[:, 0]
+                    numeric = result.select_dtypes(include="number")
+                    if not numeric.empty:
+                        return numeric.bfill(axis=1).iloc[:, 0]
+                elif isinstance(result, pd.Series):
+                    return result
+            except (TypeError, ValueError, KeyError):
+                pass
         if HAS_TALIB:
-            return pd.Series(talib.SAR(high.values, low.values, acceleration=af, maximum=max_af), index=close.index)
-        return pd.Series(index=close.index)
+            return pd.Series(
+                talib.SAR(high.values, low.values, acceleration=af, maximum=max_af),
+                index=close.index
+            )
+        return pd.Series(index=close.index, dtype=float)
     
     def _stochastic(self, high: pd.Series, low: pd.Series, close: pd.Series, 
                     k_period: int = 14, d_period: int = 3) -> Optional[Dict]:
