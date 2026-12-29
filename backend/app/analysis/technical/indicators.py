@@ -1,28 +1,15 @@
+"""Robust technical indicators implemented with pandas/numpy.
+
+The public result shape is intentionally stable for the API and strategy callers.
+Optional indicators return None when the available history is insufficient.
 """
-Technical Analysis Indicators
-Using pandas-ta for 100+ indicators + custom implementations
-"""
-import pandas as pd
-import numpy as np
-from typing import Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any, Dict, List, Optional
+import math
 
-# Try to import pandas-ta
-try:
-    import pandas_ta as ta
-    HAS_PANDAS_TA = True
-except ImportError:
-    HAS_PANDAS_TA = False
-    print("Warning: pandas-ta not installed. Using fallback implementations.")
-
-# Try to import TA-Lib
-try:
-    import talib
-    HAS_TALIB = True
-except ImportError:
-    HAS_TALIB = False
-    print("Warning: TA-Lib not installed. Using fallback implementations.")
+import numpy as np
+import pandas as pd
 
 
 class TrendDirection(Enum):
@@ -37,765 +24,457 @@ class IndicatorResult:
     value: Any
     signal: TrendDirection = TrendDirection.NEUTRAL
     metadata: Dict = None
-    
+
     def __post_init__(self):
         if self.metadata is None:
             self.metadata = {}
 
 
+def _finite(value):
+    """Convert pandas/numpy scalars to JSON-safe Python values."""
+    if isinstance(value, dict):
+        return {str(k): _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, (pd.Timestamp,)):
+        return value.isoformat()
+    if isinstance(value, (np.bool_, bool)):
+        return bool(value)
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating, float, int)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    return value
+
+
 class TechnicalIndicators:
-    """Comprehensive technical analysis indicators"""
-    
-    def __init__(self):
-        self._cache: Dict[str, pd.DataFrame] = {}
-    
+    """Compute a consistent set of technical indicators without fragile
+    third-party column-name assumptions.
+    """
+
+    REQUIRED = ("open", "high", "low", "close", "volume")
+
     def compute_all(self, df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-        """Compute all major indicators"""
-        results = {}
-        
-        # Trend indicators
-        results.update(self._compute_trend_indicators(df))
-        
-        # Momentum indicators
-        results.update(self._compute_momentum_indicators(df))
-        
-        # Volatility indicators
-        results.update(self._compute_volatility_indicators(df))
-        
-        # Volume indicators
-        results.update(self._compute_volume_indicators(df))
-        
-        # Support/Resistance
-        results.update(self._compute_support_resistance(df))
-        
+        data = self._prepare(df)
+        if data.empty:
+            return {}
+        results: Dict[str, IndicatorResult] = {}
+        results.update(self._compute_trend_indicators(data))
+        results.update(self._compute_momentum_indicators(data))
+        results.update(self._compute_volatility_indicators(data))
+        results.update(self._compute_volume_indicators(data))
+        results.update(self._compute_support_resistance(data))
+        # Normalize every result centrally so no NaN/NumPy scalar leaks to FastAPI.
+        for item in results.values():
+            item.value = _finite(item.value)
+            item.metadata = _finite(item.metadata)
         return results
-    
-    def _compute_trend_indicators(self, df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-        """Compute trend-following indicators"""
-        results = {}
-        close = df['close']
-        high = df['high']
-        low = df['low']
-        
-        # Moving Averages. A series can be non-empty while its latest value
-        # is NaN (for example, SMA_200 with fewer than 200 candles).
-        for period in [5, 9, 10, 20, 21, 50, 100, 200]:
+
+    def _prepare(self, df: pd.DataFrame) -> pd.DataFrame:
+        if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+            return pd.DataFrame(columns=self.REQUIRED)
+        missing = [c for c in self.REQUIRED if c not in df.columns]
+        if missing:
+            raise ValueError("Candles missing required columns: " + ", ".join(missing))
+        out = df.copy()
+        for col in self.REQUIRED:
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+        out = out.replace([np.inf, -np.inf], np.nan)
+        out = out.dropna(subset=["high", "low", "close"])
+        out = out[(out["high"] >= out["low"]) & (out["close"] > 0)]
+        if "volume" not in out:
+            out["volume"] = 0.0
+        out["volume"] = out["volume"].fillna(0).clip(lower=0)
+        return out.sort_index()
+
+    @staticmethod
+    def _last(series):
+        if not isinstance(series, pd.Series) or series.empty:
+            return None
+        value = series.iloc[-1]
+        return float(value) if pd.notna(value) and np.isfinite(value) else None
+
+    @staticmethod
+    def _result(name, value, signal=TrendDirection.NEUTRAL, metadata=None):
+        return IndicatorResult(name, _finite(value), signal, _finite(metadata or {}))
+
+    @staticmethod
+    def _signal(price, reference):
+        if price is None or reference is None:
+            return TrendDirection.NEUTRAL
+        if price > reference:
+            return TrendDirection.BULLISH
+        if price < reference:
+            return TrendDirection.BEARISH
+        return TrendDirection.NEUTRAL
+
+    def _compute_trend_indicators(self, df):
+        out = {}
+        close, high, low = df.close, df.high, df.low
+        price = self._last(close)
+        for period in (5,  9, 10, 20, 21, 50, 100, 200):
             sma = self._sma(close, period)
             ema = self._ema(close, period)
-
-            sma_value = sma.iloc[-1] if isinstance(sma, pd.Series) and not sma.empty else None
-            ema_value = ema.iloc[-1] if isinstance(ema, pd.Series) and not ema.empty else None
-
-            if sma_value is not None and not pd.notna(sma_value):
-                sma_value = None
-            if ema_value is not None and not pd.notna(ema_value):
-                ema_value = None
-
-            results[f'SMA_{period}'] = IndicatorResult(
-                f'SMA_{period}',
-                float(sma_value) if sma_value is not None else None,
-                self._ma_signal(float(close.iloc[-1]), float(sma_value))
-                if sma_value is not None else TrendDirection.NEUTRAL
-            )
-            results[f'EMA_{period}'] = IndicatorResult(
-                f'EMA_{period}',
-                float(ema_value) if ema_value is not None else None,
-                self._ma_signal(float(close.iloc[-1]), float(ema_value))
-                if ema_value is not None else TrendDirection.NEUTRAL
-            )
-        
-        # EMA Crossovers
-        ema_fast = self._ema(close, 9)
-        ema_slow = self._ema(close, 21)
-        if not ema_fast.empty and not ema_slow.empty:
-            results['EMA_9_21_CROSS'] = IndicatorResult(
-                'EMA_9_21_CROSS',
-                {'fast': ema_fast.iloc[-1], 'slow': ema_slow.iloc[-1]},
-                TrendDirection.BULLISH if ema_fast.iloc[-1] > ema_slow.iloc[-1] else TrendDirection.BEARISH,
-                {'crossover': self._detect_crossover(ema_fast, ema_slow)}
-            )
-        
-        # MACD
-        macd_data = self._macd(close)
-        if macd_data:
-            results['MACD'] = IndicatorResult(
-                'MACD', macd_data,
-                TrendDirection.BULLISH if macd_data['macd'] > macd_data['signal'] else TrendDirection.BEARISH
-            )
-        
-        # ADX
-        adx_data = self._adx(high, low, close)
-        if adx_data:
-            results['ADX'] = IndicatorResult(
-                'ADX', adx_data,
-                TrendDirection.BULLISH if adx_data['adx'] > 25 and adx_data['plus_di'] > adx_data['minus_di']
-                else TrendDirection.BEARISH if adx_data['adx'] > 25 and adx_data['minus_di'] > adx_data['plus_di']
-                else TrendDirection.NEUTRAL
-            )
-        
-        # SuperTrend
-        st_data = self._supertrend(high, low, close)
-        if st_data:
-            results['SUPERTREND'] = IndicatorResult(
-                'SUPERTREND', st_data,
-                TrendDirection.BULLISH if st_data['trend'] == 'up' else TrendDirection.BEARISH
-            )
-        
-        # Ichimoku
-        ichi_data = self._ichimoku(high, low, close)
-        if ichi_data:
-            results['ICHIMOKU'] = IndicatorResult(
-                'ICHIMOKU', ichi_data,
-                TrendDirection.BULLISH if ichi_data['price_above_cloud'] else TrendDirection.BEARISH
-            )
-        
-        # Parabolic SAR
+            sv, ev = self._last(sma), self._last(ema)
+            out[f"SMA_{period}"] = self._result(f"SMA_{period}", sv, self._signal(price, sv))
+            out[f"EMA_{period}"] = self._result(f"EMA_{period}", ev, self._signal(price, ev))
+        fast, slow = self._ema(close, 9), self._ema(close, 21)
+        fv, sv = self._last(fast), self._last(slow)
+        if fv is not None and sv is not None:
+            cross = "none"
+            if len(fast) > 1 and len(slow) > 1:
+                pfast, pslow = fast.iloc[-2], slow.iloc[-2]
+                if pd.notna(pfast) and pd.notna(pslow):
+                    if pfast <= pslow and fv > sv:
+                        cross = "bullish_cross"
+                    elif pfast >= pslow and fv < sv:
+                        cross = "bearish_cross"
+            out["EMA_9_21_CROSS"] = self._result(
+                "EMA_9_21_CROSS", {"fast": fv, "slow": sv},
+                TrendDirection.BULLISH if fv > sv else TrendDirection.BEARISH,
+                {"crossover": cross})
+        macd = self._macd(close)
+        if macd:
+            out["MACD"] = self._result("MACD", macd,
+                TrendDirection.BULLISH if macd["macd"] > macd["signal"] else TrendDirection.BEARISH)
+        adx = self._adx(high, low, close)
+        if adx:
+            direction = (TrendDirection.BULLISH if adx["adx"] > 25 and adx["plus_di"] > adx["minus_di"]
+                         else TrendDirection.BEARISH if adx["adx"] > 25 and adx["minus_di"] > adx["plus_di"]
+                         else TrendDirection.NEUTRAL)
+            out["ADX"] = self._result("ADX", adx, direction)
+        st = self._supertrend(high, low, close)
+        if st:
+            out["SUPERTREND"] = self._result("SUPERTREND", st,
+                TrendDirection.BULLISH if st["trend"] == "up" else TrendDirection.BEARISH)
+        ichi = self._ichimoku(high, low, close)
+        if ichi:
+            out["ICHIMOKU"] = self._result("ICHIMOKU", ichi,
+                TrendDirection.BULLISH if ichi["price_above_cloud"] else TrendDirection.BEARISH)
         psar = self._psar(high, low, close)
-        if not psar.empty:
-            results['PSAR'] = IndicatorResult(
-                'PSAR', psar.iloc[-1],
-                TrendDirection.BULLISH if close.iloc[-1] > psar.iloc[-1] else TrendDirection.BEARISH
-            )
-        
-        return results
-    
-    def _compute_momentum_indicators(self, df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-        """Compute momentum oscillators"""
-        results = {}
-        close = df['close']
-        high = df['high']
-        low = df['low']
-        
-        # RSI
-        rsi = self._rsi(close, 14)
-        if not rsi.empty:
-            val = rsi.iloc[-1]
-            results['RSI_14'] = IndicatorResult(
-                'RSI_14', val,
-                TrendDirection.BULLISH if val < 30 else TrendDirection.BEARISH if val > 70 else TrendDirection.NEUTRAL,
-                {'oversold': val < 30, 'overbought': val > 70}
-            )
-        
-        # Stochastic
+        psar_value = self._last(psar)
+        if psar_value is not None:
+            out["PSAR"] = self._result("PSAR", psar_value, self._signal(price, psar_value))
+        return out
+
+    def _compute_momentum_indicators(self, df):
+        out = {}
+        close, high, low, volume = df.close, df.high, df.low, df.volume
+        rsi = self._last(self._rsi(close, 14))
+        if rsi is not None:
+            out["RSI_14"] = self._result("RSI_14", rsi,
+                TrendDirection.BULLISH if rsi < 30 else TrendDirection.BEARISH if rsi > 70 else TrendDirection.NEUTRAL,
+                {"oversold": rsi < 30, "overbought": rsi > 70})
         stoch = self._stochastic(high, low, close)
         if stoch:
-            results['STOCHASTIC'] = IndicatorResult(
-                'STOCHASTIC', stoch,
-                TrendDirection.BULLISH if stoch['k'] < 20 else TrendDirection.BEARISH if stoch['k'] > 80 else TrendDirection.NEUTRAL
-            )
-        
-        # Williams %R
-        willr = self._williams_r(high, low, close)
-        if not willr.empty:
-            val = willr.iloc[-1]
-            results['WILLIAMS_R'] = IndicatorResult(
-                'WILLIAMS_R', val,
-                TrendDirection.BULLISH if val < -80 else TrendDirection.BEARISH if val > -20 else TrendDirection.NEUTRAL
-            )
-        
-        # CCI
-        cci = self._cci(high, low, close)
-        if not cci.empty:
-            val = cci.iloc[-1]
-            results['CCI'] = IndicatorResult(
-                'CCI', val,
-                TrendDirection.BULLISH if val < -100 else TrendDirection.BEARISH if val > 100 else TrendDirection.NEUTRAL
-            )
-        
-        # MFI
-        mfi = self._mfi(high, low, close, df['volume'])
-        if not mfi.empty:
-            val = mfi.iloc[-1]
-            results['MFI'] = IndicatorResult(
-                'MFI', val,
-                TrendDirection.BULLISH if val < 20 else TrendDirection.BEARISH if val > 80 else TrendDirection.NEUTRAL
-            )
-        
-        # Rate of Change
-        roc = self._roc(close, 10)
-        if not roc.empty:
-            val = roc.iloc[-1]
-            results['ROC_10'] = IndicatorResult(
-                'ROC_10', val,
-                TrendDirection.BULLISH if val > 0 else TrendDirection.BEARISH
-            )
-        
-        # Momentum
-        mom = self._momentum(close, 10)
-        if not mom.empty:
-            val = mom.iloc[-1]
-            results['MOMENTUM_10'] = IndicatorResult(
-                'MOMENTUM_10', val,
-                TrendDirection.BULLISH if val > 0 else TrendDirection.BEARISH
-            )
-        
-        return results
-    
-    def _compute_volatility_indicators(self, df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-        """Compute volatility indicators"""
-        results = {}
-        close = df['close']
-        high = df['high']
-        low = df['low']
-        
-        # Bollinger Bands
-        bb = self._bollinger_bands(close, 20, 2)
+            out["STOCHASTIC"] = self._result("STOCHASTIC", stoch,
+                TrendDirection.BULLISH if stoch["k"] < 20 else TrendDirection.BEARISH if stoch["k"] > 80 else TrendDirection.NEUTRAL)
+        for name, series, lower, upper in (
+            ("WILLIAMS_R", self._williams_r(high, low, close), -80, -20),
+            ("CCI", self._cci(high, low, close), -100, 100),
+            ("MFI", self._mfi(high, low, close, volume), 20, 80),
+            ("ROC_10", self._roc(close, 10), 0, 0),
+            ("MOMENTUM_10", self._momentum(close, 10), 0, 0)):
+            value = self._last(series)
+            if value is None:
+                continue
+            signal = (TrendDirection.BULLISH if value < lower else TrendDirection.BEARISH if value > upper
+                      else TrendDirection.NEUTRAL) if lower != upper else (
+                      TrendDirection.BULLISH if value > 0 else TrendDirection.BEARISH if value < 0 else TrendDirection.NEUTRAL)
+            out[name] = self._result(name, value, signal)
+        return out
+
+    def _compute_volatility_indicators(self, df):
+        out = {}
+        close, high, low = df.close, df.high, df.low
+        bb = self._bollinger_bands(close)
+        price = self._last(close)
         if bb:
-            results['BOLLINGER_BANDS'] = IndicatorResult(
-                'BOLLINGER_BANDS', bb,
-                TrendDirection.BULLISH if close.iloc[-1] < bb['lower'] else 
-                TrendDirection.BEARISH if close.iloc[-1] > bb['upper'] else TrendDirection.NEUTRAL,
-                {'squeeze': bb['bandwidth'] < 0.1, 'position': bb['percent_b']}
-            )
-        
-        # Keltner Channels
+            signal = TrendDirection.BULLISH if price < bb["lower"] else TrendDirection.BEARISH if price > bb["upper"] else TrendDirection.NEUTRAL
+            out["BOLLINGER_BANDS"] = self._result("BOLLINGER_BANDS", bb, signal,
+                {"squeeze": bb["bandwidth"] < 0.1, "position": bb["percent_b"]})
         kc = self._keltner_channels(high, low, close)
         if kc:
-            results['KELTNER_CHANNELS'] = IndicatorResult(
-                'KELTNER_CHANNELS', kc,
-                TrendDirection.BULLISH if close.iloc[-1] < kc['lower'] else 
-                TrendDirection.BEARISH if close.iloc[-1] > kc['upper'] else TrendDirection.NEUTRAL
-            )
-        
-        # Donchian Channels
-        dc = self._donchian_channels(high, low, 20)
+            signal = TrendDirection.BULLISH if price < kc["lower"] else TrendDirection.BEARISH if price > kc["upper"] else TrendDirection.NEUTRAL
+            out["KELTNER_CHANNELS"] = self._result("KELTNER_CHANNELS", kc, signal)
+        dc = self._donchian_channels(high, low)
         if dc:
-            results['DONCHIAN_CHANNELS'] = IndicatorResult(
-                'DONCHIAN_CHANNELS', dc,
-                TrendDirection.BULLISH if close.iloc[-1] >= dc['upper'] else 
-                TrendDirection.BEARISH if close.iloc[-1] <= dc['lower'] else TrendDirection.NEUTRAL
-            )
-        
-        # ATR
-        atr = self._atr(high, low, close, 14)
-        if not atr.empty:
-            results['ATR_14'] = IndicatorResult(
-                'ATR_14', atr.iloc[-1],
-                metadata={'atr_pct': atr.iloc[-1] / close.iloc[-1] * 100}
-            )
-        
-        # Standard Deviation
-        std = self._stddev(close, 20)
-        if not std.empty:
-            results['STDDEV_20'] = IndicatorResult(
-                'STDDEV_20', std.iloc[-1]
-            )
-        
-        return results
-    
-    def _compute_volume_indicators(self, df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-        """Compute volume-based indicators"""
-        results = {}
-        close = df['close']
-        high = df['high']
-        low = df['low']
-        volume = df['volume']
-        
-        # OBV
+            signal = TrendDirection.BULLISH if price >= dc["upper"] else TrendDirection.BEARISH if price <= dc["lower"] else TrendDirection.NEUTRAL
+            out["DONCHIAN_CHANNELS"] = self._result("DONCHIAN_CHANNELS", dc, signal)
+        atr = self._last(self._atr(high, low, close))
+        if atr is not None:
+            out["ATR_14"] = self._result("ATR_14", atr, metadata={"atr_pct": atr / price * 100 if price else None})
+        std = self._last(self._stddev(close, 20))
+        if std is not None:
+            out["STDDEV_20"] = self._result("STDDEV_20", std)
+        return out
+
+    def _compute_volume_indicators(self, df):
+        out = {}
+        close, high, low, volume = df.close, df.high, df.low, df.volume
         obv = self._obv(close, volume)
-        if not obv.empty:
-            results['OBV'] = IndicatorResult(
-                'OBV', obv.iloc[-1],
-                TrendDirection.BULLISH if obv.iloc[-1] > obv.iloc[-2] else TrendDirection.BEARISH
-            )
-        
-        # VWAP
-        vwap = self._vwap(high, low, close, volume)
-        if not vwap.empty:
-            results['VWAP'] = IndicatorResult(
-                'VWAP', vwap.iloc[-1],
-                TrendDirection.BULLISH if close.iloc[-1] > vwap.iloc[-1] else TrendDirection.BEARISH
-            )
-        
-        # Volume SMA
-        vol_sma = self._sma(volume, 20)
-        if not vol_sma.empty:
-            results['VOLUME_SMA_20'] = IndicatorResult(
-                'VOLUME_SMA_20', vol_sma.iloc[-1],
-                metadata={'volume_ratio': volume.iloc[-1] / vol_sma.iloc[-1] if vol_sma.iloc[-1] > 0 else 0}
-            )
-        
-        # CMF (Chaikin Money Flow)
-        cmf = self._cmf(high, low, close, volume, 20)
-        if not cmf.empty:
-            val = cmf.iloc[-1]
-            results['CMF'] = IndicatorResult(
-                'CMF', val,
-                TrendDirection.BULLISH if val > 0.1 else TrendDirection.BEARISH if val < -0.1 else TrendDirection.NEUTRAL
-            )
-        
-        # Force Index
-        fi = self._force_index(close, volume, 13)
-        if not fi.empty:
-            results['FORCE_INDEX'] = IndicatorResult(
-                'FORCE_INDEX', fi.iloc[-1],
-                TrendDirection.BULLISH if fi.iloc[-1] > 0 else TrendDirection.BEARISH
-            )
-        
-        return results
-    
-    def _compute_support_resistance(self, df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-        """Compute support/resistance levels"""
-        results = {}
-        close = df['close']
-        high = df['high']
-        low = df['low']
-        
-        # Pivot Points
+        ov = self._last(obv)
+        if ov is not None:
+            previous = self._last(obv.iloc[:-1]) if len(obv) > 1 else None
+            out["OBV"] = self._result("OBV", ov, self._signal(ov, previous))
+        vwap = self._last(self._vwap(high, low, close, volume))
+        if vwap is not None:
+            out["VWAP"] = self._result("VWAP", vwap, self._signal(self._last(close), vwap))
+        vol_sma = self._last(self._sma(volume, 20))
+        if vol_sma is not None:
+            ratio = float(volume.iloc[-1] / vol_sma) if vol_sma > 0 else None
+            out["VOLUME_SMA_20"] = self._result("VOLUME_SMA_20", vol_sma, metadata={"volume_ratio": ratio})
+        cmf = self._last(self._cmf(high, low, close, volume))
+        if cmf is not None:
+            out["CMF"] = self._result("CMF", cmf,
+                TrendDirection.BULLISH if cmf > .1 else TrendDirection.BEARISH if cmf < -.1 else TrendDirection.NEUTRAL)
+        fi = self._last(self._force_index(close, volume))
+        if fi is not None:
+            out["FORCE_INDEX"] = self._result("FORCE_INDEX", fi,
+                TrendDirection.BULLISH if fi > 0 else TrendDirection.BEARISH if fi < 0 else TrendDirection.NEUTRAL)
+        return out
+
+    def _compute_support_resistance(self, df):
+        out = {}
+        high, low, close = df.high, df.low, df.close
         pivot = self._pivot_points(high, low, close)
         if pivot:
-            results['PIVOT_POINTS'] = IndicatorResult(
-                'PIVOT_POINTS', pivot,
-                metadata={'current_price': close.iloc[-1]}
-            )
-        
-        # Fibonacci Retracements
+            out["PIVOT_POINTS"] = self._result("PIVOT_POINTS", pivot, metadata={"current_price": self._last(close)})
         fib = self._fibonacci_retracements(high, low)
         if fib:
-            results['FIBONACCI'] = IndicatorResult(
-                'FIBONACCI', fib,
-                metadata={'current_price': close.iloc[-1]}
-            )
-        
-        # Recent High/Low
-        lookback = min(20, len(df))
-        recent_high = high.tail(lookback).max()
-        recent_low = low.tail(lookback).min()
-        
-        results['RECENT_HIGH_20'] = IndicatorResult('RECENT_HIGH_20', recent_high)
-        results['RECENT_LOW_20'] = IndicatorResult('RECENT_LOW_20', recent_low)
-        
-        return results
-    
-    # ==================== Core Indicator Implementations ====================
-    
-    def _sma(self, series: pd.Series, period: int) -> pd.Series:
-        """Calculate SMA and fall back safely when pandas-ta cannot produce one."""
-        if HAS_PANDAS_TA:
-            try:
-                result = ta.sma(series, length=period)
-                if isinstance(result, pd.Series):
-                    return result
-            except Exception:
-                # Keep the indicator engine operational if the optional library
-                # rejects an input or period.
-                pass
+            out["FIBONACCI"] = self._result("FIBONACCI", fib, metadata={"current_price": self._last(close)})
+        out["RECENT_HIGH_20"] = self._result("RECENT_HIGH_20", self._last(high.tail(20).max()))
+        out["RECENT_LOW_20"] = self._result("RECENT_LOW_20", self._last(low.tail(20).min()))
+        return out
 
-        return series.rolling(window=period, min_periods=period).mean()
-    
-    def _ema(self, series: pd.Series, period: int) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.ema(series, length=period)
-        return series.ewm(span=period, adjust=False).mean()
-    
-    def _rsi(self, series: pd.Series, period: int = 14) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.rsi(series, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.RSI(series.values, timeperiod=period), index=series.index)
-        
-        delta = series.diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
-        rs = gain / loss
-        return 100 - (100 / (1 + rs))
-    
-    def _macd(self, series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            macd_df = ta.macd(series, fast=fast, slow=slow, signal=signal)
-            if macd_df is not None and not macd_df.empty:
-                last = macd_df.iloc[-1]
-                return {
-                    'macd': last[f'MACD_{fast}_{slow}_{signal}'],
-                    'signal': last[f'MACDs_{fast}_{slow}_{signal}'],
-                    'histogram': last[f'MACDh_{fast}_{slow}_{signal}']
-                }
-        if HAS_TALIB:
-            macd, signal_line, hist = talib.MACD(series.values, fastperiod=fast, slowperiod=slow, signalperiod=signal)
-            return {'macd': macd[-1], 'signal': signal_line[-1], 'histogram': hist[-1]}
-        
-        ema_fast = self._ema(series, fast)
-        ema_slow = self._ema(series, slow)
-        macd_line = ema_fast - ema_slow
-        signal_line = self._ema(macd_line, signal)
-        histogram = macd_line - signal_line
-        
-        return {
-            'macd': macd_line.iloc[-1],
-            'signal': signal_line.iloc[-1],
-            'histogram': histogram.iloc[-1]
-        }
-    
-    def _adx(self, high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            adx_df = ta.adx(high, low, close, length=period)
-            if adx_df is not None and not adx_df.empty:
-                last = adx_df.iloc[-1]
-                return {
-                    'adx': last[f'ADX_{period}'],
-                    'plus_di': last[f'DMP_{period}'],
-                    'minus_di': last[f'DMN_{period}']
-                }
-        if HAS_TALIB:
-            adx = talib.ADX(high.values, low.values, close.values, timeperiod=period)
-            plus_di = talib.PLUS_DI(high.values, low.values, close.values, timeperiod=period)
-            minus_di = talib.MINUS_DI(high.values, low.values, close.values, timeperiod=period)
-            return {'adx': adx[-1], 'plus_di': plus_di[-1], 'minus_di': minus_di[-1]}
-        return None
-    
-    def _supertrend(self, high: pd.Series, low: pd.Series, close: pd.Series, 
-                    period: int = 10, multiplier: float = 3.0) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            st_df = ta.supertrend(high, low, close, length=period, multiplier=multiplier)
-            if st_df is not None and not st_df.empty:
-                last = st_df.iloc[-1]
-                return {
-                    'value': last[f'SUPERT_{period}_{multiplier}'],
-                    'trend': 'up' if last[f'SUPERTd_{period}_{multiplier}'] == 1 else 'down'
-                }
-        
-        # Fallback implementation
+    def _sma(self, s, period):
+        return s.rolling(period, min_periods=period).mean()
+
+    def _ema(self, s, period):
+        return s.ewm(span=period, adjust=False, min_periods=period).mean()
+
+    def _rsi(self, s, period=14):
+        delta = s.diff()
+        gain = delta.clip(lower=0).ewm(alpha=1/period, adjust=False, min_periods=period).mean()
+        loss = (-delta.clip(upper=0)).ewm(alpha=1/period, adjust=False, min_periods=period).mean()
+        rs = gain / loss.replace(0, np.nan)
+        result = 100 - 100 / (1 + rs)
+        result = result.mask((loss == 0) & (gain > 0), 100)
+        result = result.mask((gain == 0) & (loss > 0), 0)
+        return result
+
+    def _atr(self, high, low, close, period=14):
+        prev = close.shift(1)
+        tr = pd.concat([(high-low), (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
+        return tr.ewm(alpha=1/period, adjust=False, min_periods=period).mean()
+
+    def _macd(self, s, fast=12, slow=26, signal=9):
+        if len(s) < slow + signal:
+            return None
+        line = self._ema(s, fast) - self._ema(s, slow)
+        sig = line.ewm(span=signal, adjust=False, min_periods=signal).mean()
+        values = [self._last(x) for x in (line, sig, line-sig)]
+        if any(x is None for x in values):
+            return None
+        return {"macd": values[0], "signal": values[1], "histogram": values[2]}
+
+    def _adx(self, high, low, close, period=14):
+        if len(close) < period * 2:
+            return None
+        up, down = high.diff(), -low.diff()
+        plus_dm = up.where((up > down) & (up > 0), 0.0)
+        minus_dm = down.where((down > up) & (down > 0), 0.0)
         atr = self._atr(high, low, close, period)
-        hl2 = (high + low) / 2
-        upper = hl2 + multiplier * atr
-        lower = hl2 - multiplier * atr
-        
-        trend = pd.Series(1, index=close.index)  # 1 = up, -1 = down
-        supertrend = pd.Series(index=close.index)
-        
+        plus = 100 * plus_dm.ewm(alpha=1/period, adjust=False, min_periods=period).mean() / atr
+        minus = 100 * minus_dm.ewm(alpha=1/period, adjust=False, min_periods=period).mean() / atr
+        dx = 100 * (plus-minus).abs() / (plus+minus).replace(0, np.nan)
+        adx = dx.ewm(alpha=1/period, adjust=False, min_periods=period).mean()
+        vals = [self._last(x) for x in (adx, plus, minus)]
+        return {"adx": vals[0], "plus_di": vals[1], "minus_di": vals[2]} if all(v is not None for v in vals) else None
+
+    def _supertrend(self, high, low, close, period=10, multiplier=3.0):
+        atr = self._atr(high, low, close, period)
+        if self._last(atr) is None:
+            return None
+        mid = (high + low) / 2
+        upper, lower = mid + multiplier*atr, mid - multiplier*atr
+        final_upper, final_lower = upper.copy(), lower.copy()
+        trend = pd.Series(index=close.index, dtype=float)
+        st = pd.Series(index=close.index, dtype=float)
+        trend.iloc[0] = 1
         for i in range(1, len(close)):
-            if close.iloc[i] > upper.iloc[i-1]:
+            if pd.isna(final_upper.iloc[i-1]) or pd.isna(final_lower.iloc[i-1]):
+                trend.iloc[i] = trend.iloc[i-1]
+                continue
+            final_upper.iloc[i] = (min(upper.iloc[i], final_upper.iloc[i-1])
+                                   if close.iloc[i-1] <= final_upper.iloc[i-1] else upper.iloc[i])
+            final_lower.iloc[i] = (max(lower.iloc[i], final_lower.iloc[i-1])
+                                   if close.iloc[i-1] >= final_lower.iloc[i-1] else lower.iloc[i])
+            if close.iloc[i] > final_upper.iloc[i-1]:
                 trend.iloc[i] = 1
-            elif close.iloc[i] < lower.iloc[i-1]:
+            elif close.iloc[i] < final_lower.iloc[i-1]:
                 trend.iloc[i] = -1
             else:
                 trend.iloc[i] = trend.iloc[i-1]
-                if trend.iloc[i] == 1 and lower.iloc[i] < lower.iloc[i-1]:
-                    lower.iloc[i] = lower.iloc[i-1]
-                if trend.iloc[i] == -1 and upper.iloc[i] > upper.iloc[i-1]:
-                    upper.iloc[i] = upper.iloc[i-1]
-            
-            supertrend.iloc[i] = lower.iloc[i] if trend.iloc[i] == 1 else upper.iloc[i]
-        
-        return {
-            'value': supertrend.iloc[-1],
-            'trend': 'up' if trend.iloc[-1] == 1 else 'down'
-        }
-    
-    def _ichimoku(self, high: pd.Series, low: pd.Series, close: pd.Series) -> Optional[Dict]:
-        """Calculate Ichimoku values without relying on version-specific column names."""
-        if not HAS_PANDAS_TA:
+            st.iloc[i] = final_lower.iloc[i] if trend.iloc[i] > 0 else final_upper.iloc[i]
+        value = self._last(st)
+        return {"value": value, "trend": "up" if trend.iloc[-1] > 0 else "down"} if value is not None else None
+
+    def _ichimoku(self, high, low, close):
+        if len(close) < 52:
             return None
-
-        try:
-            ichi_result = ta.ichimoku(high, low, close)
-            if not ichi_result or len(ichi_result) < 1:
-                return None
-
-            ichi_df = ichi_result[0]
-            if ichi_df is None or ichi_df.empty:
-                return None
-
-            # pandas-ta versions use names such as ISA_9 or ISA_9_26.
-            # Resolve by prefix instead of assuming one exact naming scheme.
-            def column_value(prefix: str):
-                matches = [column for column in ichi_df.columns if str(column).startswith(prefix)]
-                if not matches:
-                    return None
-                values = ichi_df[matches[0]].dropna()
-                return float(values.iloc[-1]) if not values.empty else None
-
-            tenkan = column_value('ITS_')
-            kijun = column_value('IKS_')
-            senkou_a = column_value('ISA_')
-            senkou_b = column_value('ISB_')
-            chikou = column_value('ICS_')
-
-            # Cloud comparison is only meaningful when both spans are available.
-            cloud_values = [value for value in (senkou_a, senkou_b) if value is not None]
-            if not cloud_values:
-                return None
-
-            return {
-                'tenkan': tenkan,
-                'kijun': kijun,
-                'senkou_a': senkou_a,
-                'senkou_b': senkou_b,
-                'chikou': chikou,
-                'price_above_cloud': float(close.iloc[-1]) > max(cloud_values)
-            }
-        except (KeyError, IndexError, TypeError, ValueError):
-            # Ichimoku is optional; unavailable columns/data must not break
-            # the complete technical-indicator endpoint.
+        tenkan = (high.rolling(9).max() + low.rolling(9).min()) / 2
+        kijun = (high.rolling(26).max() + low.rolling(26).min()) / 2
+        span_a = (tenkan + kijun) / 2
+        span_b = (high.rolling(52).max() + low.rolling(52).min()) / 2
+        vals = [self._last(x) for x in (tenkan, kijun, span_a, span_b)]
+        if any(v is None for v in vals):
             return None
-    
-    def _psar(self, high: pd.Series, low: pd.Series, close: pd.Series, 
-              af: float = 0.02, max_af: float = 0.2) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.psar(high, low, close, af=af, max_af=max_af)
-        if HAS_TALIB:
-            return pd.Series(talib.SAR(high.values, low.values, acceleration=af, maximum=max_af), index=close.index)
-        return pd.Series(index=close.index)
-    
-    def _stochastic(self, high: pd.Series, low: pd.Series, close: pd.Series, 
-                    k_period: int = 14, d_period: int = 3) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            stoch_df = ta.stoch(high, low, close, k=k_period, d=d_period)
-            if stoch_df is not None and not stoch_df.empty:
-                last = stoch_df.iloc[-1]
-                return {'k': last[f'STOCHk_{k_period}_{d_period}'], 'd': last[f'STOCHd_{k_period}_{d_period}']}
-        if HAS_TALIB:
-            k, d = talib.STOCH(high.values, low.values, close.values, 
-                               fastk_period=k_period, slowk_period=d_period, slowd_period=d_period)
-            return {'k': k[-1], 'd': d[-1]}
-        
-        lowest_low = low.rolling(window=k_period).min()
-        highest_high = high.rolling(window=k_period).max()
-        k = 100 * (close - lowest_low) / (highest_high - lowest_low)
-        d = k.rolling(window=d_period).mean()
-        return {'k': k.iloc[-1], 'd': d.iloc[-1]}
-    
-    def _williams_r(self, high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.willr(high, low, close, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.WILLR(high.values, low.values, close.values, timeperiod=period), index=close.index)
-        
-        highest_high = high.rolling(window=period).max()
-        lowest_low = low.rolling(window=period).min()
-        return -100 * (highest_high - close) / (highest_high - lowest_low)
-    
-    def _cci(self, high: pd.Series, low: pd.Series, close: pd.Series, period: int = 20) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.cci(high, low, close, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.CCI(high.values, low.values, close.values, timeperiod=period), index=close.index)
-        
-        tp = (high + low + close) / 3
-        sma_tp = tp.rolling(window=period).mean()
-        mad = tp.rolling(window=period).apply(lambda x: np.mean(np.abs(x - np.mean(x))))
-        return (tp - sma_tp) / (0.015 * mad)
-    
-    def _mfi(self, high: pd.Series, low: pd.Series, close: pd.Series, volume: pd.Series, period: int = 14) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.mfi(high, low, close, volume, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.MFI(high.values, low.values, close.values, volume.values, timeperiod=period), index=close.index)
-        
-        tp = (high + low + close) / 3
-        mf = tp * volume
-        pos_mf = mf.where(tp > tp.shift(1), 0).rolling(window=period).sum()
-        neg_mf = mf.where(tp < tp.shift(1), 0).rolling(window=period).sum()
-        mfr = pos_mf / neg_mf
-        return 100 - (100 / (1 + mfr))
-    
-    def _roc(self, series: pd.Series, period: int = 10) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.roc(series, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.ROC(series.values, timeperiod=period), index=series.index)
-        return ((series - series.shift(period)) / series.shift(period)) * 100
-    
-    def _momentum(self, series: pd.Series, period: int = 10) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.mom(series, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.MOM(series.values, timeperiod=period), index=series.index)
-        return series - series.shift(period)
-    
-    def _bollinger_bands(self, series: pd.Series, period: int = 20, std_dev: float = 2) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            bb_df = ta.bbands(series, length=period, std=std_dev)
-            if bb_df is not None and not bb_df.empty:
-                last = bb_df.iloc[-1]
-                return {
-                    'upper': last[f'BBU_{period}_{std_dev}'],
-                    'middle': last[f'BBM_{period}_{std_dev}'],
-                    'lower': last[f'BBL_{period}_{std_dev}'],
-                    'bandwidth': last[f'BBB_{period}_{std_dev}'],
-                    'percent_b': last[f'BBP_{period}_{std_dev}']
-                }
-        if HAS_TALIB:
-            upper, middle, lower = talib.BBANDS(series.values, timeperiod=period, nbdevup=std_dev, nbdevdn=std_dev)
-            bandwidth = (upper - lower) / middle
-            percent_b = (series.values[-1] - lower[-1]) / (upper[-1] - lower[-1])
-            return {'upper': upper[-1], 'middle': middle[-1], 'lower': lower[-1], 
-                    'bandwidth': bandwidth[-1], 'percent_b': percent_b}
-        
-        sma = series.rolling(window=period).mean()
-        std = series.rolling(window=period).std()
-        upper = sma + std_dev * std
-        lower = sma - std_dev * std
-        bandwidth = (upper - lower) / sma
-        percent_b = (series - lower) / (upper - lower)
-        
-        return {
-            'upper': upper.iloc[-1], 'middle': sma.iloc[-1], 'lower': lower.iloc[-1],
-            'bandwidth': bandwidth.iloc[-1], 'percent_b': percent_b.iloc[-1]
-        }
-    
-    def _keltner_channels(self, high: pd.Series, low: pd.Series, close: pd.Series, 
-                          period: int = 20, multiplier: float = 2) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            kc_df = ta.kc(high, low, close, length=period, scalar=multiplier)
-            if kc_df is not None and not kc_df.empty:
-                last = kc_df.iloc[-1]
-                return {
-                    'upper': last[f'KCU_{period}_{multiplier}'],
-                    'middle': last[f'KCM_{period}_{multiplier}'],
-                    'lower': last[f'KCL_{period}_{multiplier}']
-                }
-        
-        ema = self._ema(close, period)
-        atr = self._atr(high, low, close, period)
-        upper = ema + multiplier * atr
-        lower = ema - multiplier * atr
-        
-        return {'upper': upper.iloc[-1], 'middle': ema.iloc[-1], 'lower': lower.iloc[-1]}
-    
-    def _donchian_channels(self, high: pd.Series, low: pd.Series, period: int = 20) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            dc_df = ta.donchian(high, low, lower_length=period, upper_length=period)
-            if dc_df is not None and not dc_df.empty:
-                last = dc_df.iloc[-1]
-                return {
-                    'upper': last[f'DCU_{period}_{period}'],
-                    'middle': last[f'DCM_{period}_{period}'],
-                    'lower': last[f'DCL_{period}_{period}']
-                }
-        
-        upper = high.rolling(window=period).max()
-        lower = low.rolling(window=period).min()
-        middle = (upper + lower) / 2
-        
-        return {'upper': upper.iloc[-1], 'middle': middle.iloc[-1], 'lower': lower.iloc[-1]}
-    
-    def _atr(self, high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.atr(high, low, close, length=period)
-        if HAS_TALIB:
-            return pd.Series(talib.ATR(high.values, low.values, close.values, timeperiod=period), index=close.index)
-        
-        tr1 = high - low
-        tr2 = (high - close.shift(1)).abs()
-        tr3 = (low - close.shift(1)).abs()
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        return tr.rolling(window=period).mean()
-    
-    def _stddev(self, series: pd.Series, period: int = 20) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.stdev(series, length=period)
-        return series.rolling(window=period).std()
-    
-    def _obv(self, close: pd.Series, volume: pd.Series) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.obv(close, volume)
-        if HAS_TALIB:
-            return pd.Series(talib.OBV(close.values, volume.values), index=close.index)
-        
-        obv = pd.Series(index=close.index, dtype=float)
-        obv.iloc[0] = volume.iloc[0]
-        for i in range(1, len(close)):
-            if close.iloc[i] > close.iloc[i-1]:
-                obv.iloc[i] = obv.iloc[i-1] + volume.iloc[i]
-            elif close.iloc[i] < close.iloc[i-1]:
-                obv.iloc[i] = obv.iloc[i-1] - volume.iloc[i]
+        return {"tenkan": vals[0], "kijun": vals[1], "senkou_a": vals[2],
+                "senkou_b": vals[3], "chikou": self._last(close.shift(26)),
+                "price_above_cloud": bool(self._last(close) > max(vals[2], vals[3]))}
+
+    def _psar(self, high, low, close, af=0.02, max_af=0.2):
+        """Wilder Parabolic SAR as a one-dimensional Series."""
+        n = len(close)
+        result = pd.Series(np.nan, index=close.index, dtype=float)
+        if n < 2:
+            return result
+        rising = close.iloc[1] >= close.iloc[0]
+        sar = float(low.iloc[0] if rising else high.iloc[0])
+        extreme = float(high.iloc[1] if rising else low.iloc[1])
+        acceleration = af
+        result.iloc[0] = sar
+        for i in range(1, n):
+            sar = sar + acceleration * (extreme - sar)
+            if rising:
+                sar = min(sar, float(low.iloc[i-1]))
+                if i > 1:
+                    sar = min(sar, float(low.iloc[i-2]))
+                if low.iloc[i] < sar:
+                    rising, sar, extreme, acceleration = False, extreme, float(low.iloc[i]), af
+                elif high.iloc[i] > extreme:
+                    extreme, acceleration = float(high.iloc[i]), min(max_af, acceleration + af)
             else:
-                obv.iloc[i] = obv.iloc[i-1]
-        return obv
-    
-    def _vwap(self, high: pd.Series, low: pd.Series, close: pd.Series, volume: pd.Series) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.vwap(high, low, close, volume)
-        
-        typical_price = (high + low + close) / 3
-        cum_vol_price = (typical_price * volume).cumsum()
-        cum_vol = volume.cumsum()
-        return cum_vol_price / cum_vol
-    
-    def _cmf(self, high: pd.Series, low: pd.Series, close: pd.Series, volume: pd.Series, period: int = 20) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.cmf(high, low, close, volume, length=period)
-        
-        mfm = ((close - low) - (high - close)) / (high - low)
-        mfv = mfm * volume
-        return mfv.rolling(window=period).sum() / volume.rolling(window=period).sum()
-    
-    def _force_index(self, close: pd.Series, volume: pd.Series, period: int = 13) -> pd.Series:
-        if HAS_PANDAS_TA:
-            return ta.force_index(close, volume, length=period)
-        
-        fi = (close - close.shift(1)) * volume
-        return fi.ewm(span=period).mean()
-    
-    def _pivot_points(self, high: pd.Series, low: pd.Series, close: pd.Series) -> Optional[Dict]:
+                sar = max(sar, float(high.iloc[i-1]))
+                if i > 1:
+                    sar = max(sar, float(high.iloc[i-2]))
+                if high.iloc[i] > sar:
+                    rising, sar, extreme, acceleration = True, extreme, float(high.iloc[i]), af
+                elif low.iloc[i] < extreme:
+                    extreme, acceleration = float(low.iloc[i]), min(max_af, acceleration + af)
+            result.iloc[i] = sar
+        return result
+
+    def _stochastic(self, high, low, close, k_period=14, d_period=3):
+        if len(close) < k_period + d_period - 1:
+            return None
+        lowest, highest = low.rolling(k_period).min(), high.rolling(k_period).max()
+        spread = (highest-lowest).replace(0, np.nan)
+        k = 100*(close-lowest)/spread
+        kval, dval = self._last(k), self._last(k.rolling(d_period).mean())
+        return {"k": kval, "d": dval} if kval is not None and dval is not None else None
+
+    def _williams_r(self, high, low, close, period=14):
+        spread = (high.rolling(period).max()-low.rolling(period).min()).replace(0, np.nan)
+        return -100*(high.rolling(period).max()-close)/spread
+
+    def _cci(self, high, low, close, period=20):
+        tp = (high+low+close)/3
+        mean = tp.rolling(period).mean()
+        mad = tp.rolling(period).apply(lambda x: np.mean(np.abs(x-np.mean(x))), raw=True)
+        return (tp-mean)/(0.015*mad.replace(0, np.nan))
+
+    def _mfi(self, high, low, close, volume, period=14):
+        tp = (high+low+close)/3
+        flow = tp*volume
+        positive = flow.where(tp > tp.shift(1), 0).rolling(period).sum()
+        negative = flow.where(tp < tp.shift(1), 0).rolling(period).sum()
+        ratio = positive/negative.replace(0, np.nan)
+        result = 100-100/(1+ratio)
+        return result.mask((negative == 0) & (positive > 0), 100)
+
+    def _roc(self, series, period=10):
+        base = series.shift(period).replace(0, np.nan)
+        return (series-base)/base*100
+
+    def _momentum(self, series, period=10):
+        return series-series.shift(period)
+
+    def _bollinger_bands(self, series, period=20, std_dev=2):
+        middle, std = series.rolling(period).mean(), series.rolling(period).std()
+        upper, lower = middle+std_dev*std, middle-std_dev*std
+        u, m, l = self._last(upper), self._last(middle), self._last(lower)
+        if any(v is None for v in (u, m, l)) or u == l or m == 0:
+            return None
+        price = self._last(series)
+        return {"upper":u,"middle":m,"lower":l,"bandwidth":(u-l)/m,"percent_b":(price-l)/(u-l)}
+
+    def _keltner_channels(self, high, low, close, period=20, multiplier=2):
+        middle = self._ema(close, period)
+        atr = self._atr(high, low, close, period)
+        m, a = self._last(middle), self._last(atr)
+        return {"upper":m+multiplier*a,"middle":m,"lower":m-multiplier*a} if m is not None and a is not None else None
+
+    def _donchian_channels(self, high, low, period=20):
+        u, l = self._last(high.rolling(period).max()), self._last(low.rolling(period).min())
+        return {"upper":u,"middle":(u+l)/2,"lower":l} if u is not None and l is not None else None
+
+    def _stddev(self, series, period=20):
+        return series.rolling(period).std()
+
+    def _obv(self, close, volume):
+        direction = np.sign(close.diff()).fillna(0)
+        return (direction*volume).cumsum()
+
+    def _vwap(self, high, low, close, volume):
+        typical = (high+low+close)/3
+        denominator = volume.cumsum().replace(0, np.nan)
+        return (typical*volume).cumsum()/denominator
+
+    def _cmf(self, high, low, close, volume, period=20):
+        spread = (high-low).replace(0, np.nan)
+        multiplier = ((close-low)-(high-close))/spread
+        money_flow = multiplier*volume
+        return money_flow.rolling(period).sum()/volume.rolling(period).sum().replace(0, np.nan)
+
+    def _force_index(self, close, volume, period=13):
+        return (close.diff()*volume).ewm(span=period, adjust=False, min_periods=period).mean()
+
+    def _pivot_points(self, high, low, close):
         if len(high) < 2:
             return None
-        
-        prev_high = high.iloc[-2]
-        prev_low = low.iloc[-2]
-        prev_close = close.iloc[-2]
-        
-        pivot = (prev_high + prev_low + prev_close) / 3
-        r1 = 2 * pivot - prev_low
-        s1 = 2 * pivot - prev_high
-        r2 = pivot + (prev_high - prev_low)
-        s2 = pivot - (prev_high - prev_low)
-        r3 = prev_high + 2 * (pivot - prev_low)
-        s3 = prev_low - 2 * (prev_high - pivot)
-        
-        return {
-            'pivot': pivot, 'r1': r1, 's1': s1, 'r2': r2, 's2': s2, 'r3': r3, 's3': s3
-        }
-    
-    def _fibonacci_retracements(self, high: pd.Series, low: pd.Series) -> Optional[Dict]:
-        if len(high) == 0:
+        ph, pl, pc = float(high.iloc[-2]), float(low.iloc[-2]), float(close.iloc[-2])
+        pivot = (ph+pl+pc)/3
+        return {"pivot":pivot,"r1":2*pivot-pl,"s1":2*pivot-ph,
+                "r2":pivot+(ph-pl),"s2":pivot-(ph-pl),
+                "r3":ph+2*(pivot-pl),"s3":pl-2*(ph-pivot)}
+
+    def _fibonacci_retracements(self, high, low):
+        if high.empty:
             return None
-        
-        highest = high.max()
-        lowest = low.min()
-        diff = highest - lowest
-        
-        levels = {
-            '0.0': highest,
-            '0.236': highest - 0.236 * diff,
-            '0.382': highest - 0.382 * diff,
-            '0.5': highest - 0.5 * diff,
-            '0.618': highest - 0.618 * diff,
-            '0.786': highest - 0.786 * diff,
-            '1.0': lowest
-        }
-        
-        return levels
-    
-    def _ma_signal(self, price: float, ma: float) -> TrendDirection:
-        if price > ma:
-            return TrendDirection.BULLISH
-        elif price < ma:
-            return TrendDirection.BEARISH
-        return TrendDirection.NEUTRAL
-    
-    def _detect_crossover(self, fast: pd.Series, slow: pd.Series) -> str:
-        if len(fast) < 2 or len(slow) < 2:
-            return 'none'
-        if fast.iloc[-2] <= slow.iloc[-2] and fast.iloc[-1] > slow.iloc[-1]:
-            return 'bullish_cross'
-        elif fast.iloc[-2] >= slow.iloc[-2] and fast.iloc[-1] < slow.iloc[-1]:
-            return 'bearish_cross'
-        return 'none'
+        top, bottom = float(high.max()), float(low.min())
+        diff = top-bottom
+        return {"0.0":top,"0.236":top-.236*diff,"0.382":top-.382*diff,
+                "0.5":top-.5*diff,"0.618":top-.618*diff,"0.786":top-.786*diff,"1.0":bottom}
 
 
-# Convenience function
 def compute_indicators(df: pd.DataFrame) -> Dict[str, IndicatorResult]:
-    """Compute all indicators for a DataFrame"""
-    indicators = TechnicalIndicators()
-    return indicators.compute_all(df)
+    return TechnicalIndicators().compute_all(df)
 
 
 def dataframe_from_candles(candles: List[Dict]) -> pd.DataFrame:
-    """Convert candle list to DataFrame"""
     df = pd.DataFrame(candles)
-    if 'time' in df.columns:
-        df['time'] = pd.to_datetime(df['time'], unit='s')
-        df.set_index('time', inplace=True)
+    if df.empty:
+        return df
+    if "time" in df.columns:
+        # Support both Unix seconds and already-parsed timestamps.
+        if pd.api.types.is_numeric_dtype(df["time"]):
+            df["time"] = pd.to_datetime(df["time"], unit="s", errors="coerce")
+        else:
+            df["time"] = pd.to_datetime(df["time"], errors="coerce")
+        df = df.dropna(subset=["time"]).set_index("time")
     return df
