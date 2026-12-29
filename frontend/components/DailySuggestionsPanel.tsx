@@ -12,7 +12,8 @@ const UNIVERSES:{value:Universe;label:string;description:string}[]=[
   {value:'NIFTY100',label:'NIFTY 100',description:'Broader large-cap coverage'},
   {value:'NIFTY500',label:'NIFTY 500',description:'Broad diversified index coverage'},
   {value:'TRENDING',label:'Trending Stocks',description:'Ranked momentum and relative-volume candidates from NIFTY 500'},
-  {value:'FNO',label:'F&O Stocks',description:'NSE EQ stocks with currently listed equity-derivative contracts'},\n  {value:'ALL',label:'All NSE Stocks',description:'All eligible NSE EQ-series listed equities'},
+  {value:'FNO',label:'F&O Stocks',description:'NSE EQ stocks with currently listed equity-derivative contracts'},
+  {value:'ALL',label:'All NSE Stocks',description:'All eligible NSE EQ-series listed equities'},
 ];
 
 export default function DailySuggestionsPanel(){
