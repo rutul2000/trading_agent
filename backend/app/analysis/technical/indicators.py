@@ -483,21 +483,51 @@ class TechnicalIndicators:
         }
     
     def _ichimoku(self, high: pd.Series, low: pd.Series, close: pd.Series) -> Optional[Dict]:
-        if HAS_PANDAS_TA:
-            ichi_df = ta.ichimoku(high, low, close)
-            if ichi_df is not None and len(ichi_df) == 2:
-                df, span = ichi_df
-                if not df.empty:
-                    last = df.iloc[-1]
-                    return {
-                        'tenkan': last['ITS_9'],
-                        'kijun': last['IKS_26'],
-                        'senkou_a': last['ISA_9_26'],
-                        'senkou_b': last['ISB_26'],
-                        'chikou': last['ICS_26'],
-                        'price_above_cloud': close.iloc[-1] > max(last['ISA_9_26'], last['ISB_26'])
-                    }
-        return None
+        """Calculate Ichimoku values without relying on version-specific column names."""
+        if not HAS_PANDAS_TA:
+            return None
+
+        try:
+            ichi_result = ta.ichimoku(high, low, close)
+            if not ichi_result or len(ichi_result) < 1:
+                return None
+
+            ichi_df = ichi_result[0]
+            if ichi_df is None or ichi_df.empty:
+                return None
+
+            # pandas-ta versions use names such as ISA_9 or ISA_9_26.
+            # Resolve by prefix instead of assuming one exact naming scheme.
+            def column_value(prefix: str):
+                matches = [column for column in ichi_df.columns if str(column).startswith(prefix)]
+                if not matches:
+                    return None
+                values = ichi_df[matches[0]].dropna()
+                return float(values.iloc[-1]) if not values.empty else None
+
+            tenkan = column_value('ITS_')
+            kijun = column_value('IKS_')
+            senkou_a = column_value('ISA_')
+            senkou_b = column_value('ISB_')
+            chikou = column_value('ICS_')
+
+            # Cloud comparison is only meaningful when both spans are available.
+            cloud_values = [value for value in (senkou_a, senkou_b) if value is not None]
+            if not cloud_values:
+                return None
+
+            return {
+                'tenkan': tenkan,
+                'kijun': kijun,
+                'senkou_a': senkou_a,
+                'senkou_b': senkou_b,
+                'chikou': chikou,
+                'price_above_cloud': float(close.iloc[-1]) > max(cloud_values)
+            }
+        except (KeyError, IndexError, TypeError, ValueError):
+            # Ichimoku is optional; unavailable columns/data must not break
+            # the complete technical-indicator endpoint.
+            return None
     
     def _psar(self, high: pd.Series, low: pd.Series, close: pd.Series, 
               af: float = 0.02, max_af: float = 0.2) -> pd.Series:
