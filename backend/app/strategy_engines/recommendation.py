@@ -50,6 +50,13 @@ class RecommendationEngine:
     def recommend(self, signals: Iterable[EngineSignal], price: float | None = None,
                   atr: float | None = None) -> Recommendation:
         valid = [s for s in signals if s.engine in self.weights and s.data_quality > 0]
+        # A caller cannot increase an engine's influence by submitting duplicates.
+        by_engine: dict[EngineType, EngineSignal] = {}
+        for signal in valid:
+            current = by_engine.get(signal.engine)
+            if current is None or signal.data_quality > current.data_quality:
+                by_engine[signal.engine] = signal
+        valid = list(by_engine.values())
         if not valid:
             return Recommendation("HOLD", 0, 0, None, None, (), None,
                                   reasons=("No valid engine data available.",),
