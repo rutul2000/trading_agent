@@ -148,3 +148,18 @@ Multi-timeframe confirmation must use independently retrieved and validated
 5-minute, 15-minute, hourly and daily candle series. Until those series are
 available and freshness-checked independently, the engine must not infer
 higher-timeframe confirmation by resampling the short local series.
+
+
+## Independent multi-timeframe research endpoint
+
+`GET /api/quantitative/stored/multi-timeframe?symbol=RELIANCE&timeframes=5minute,15minute,60minute,day&limit=500`
+loads each requested timeframe from its own persisted candle rows. It does not
+resample or synthesize higher-timeframe candles. Each series is independently
+checked for minimum history and freshness; unavailable, invalid or stale series
+are excluded from directional alignment. The alignment diagnostic requires at
+least two available timeframe series to agree directionally. Conflicting,
+neutral or insufficient evidence returns HOLD / unconfirmed. The default
+freshness ceiling is configurable with `max_age_hours`; users should tune it
+to the instrument and timeframe and account for market holidays and session
+closures. This is a diagnostic, not a calibrated probability or an order
+instruction.
