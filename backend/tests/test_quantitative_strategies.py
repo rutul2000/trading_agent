@@ -71,3 +71,24 @@ def test_walk_forward_backtest_reports_costs_and_risk_metrics():
 def test_backtest_rejects_negative_costs():
     with pytest.raises(ValueError, match="Costs cannot be negative"):
         backtest_close_to_close(candles(100), fee_bps=-1)
+
+
+def test_backtest_separates_trade_metrics_from_bar_metrics_and_reports_sample_size():
+    result = backtest_close_to_close(candles(180), fee_bps=8, slippage_bps=4)
+
+    assert result["trade_count"] >= 0
+    assert "win_rate_pct" in result["trade_metrics"]
+    assert "active_bar_win_rate_pct" in result["bar_metrics"]
+    assert "average_winning_trade_pct" in result["trade_metrics"]
+    assert "average_losing_trade_pct" in result["trade_metrics"]
+    assert "exposure_pct" in result["risk_and_activity"]
+    assert "turnover_per_bar" in result["risk_and_activity"]
+    assert "return_to_max_drawdown" in result["risk_and_activity"]
+    assert any("sample" in warning.lower() for warning in result["sample_warnings"])
+    assert result["paper_trading"] is True
+    assert result["live_execution_enabled"] is False
+
+
+def test_backtest_rejects_non_finite_costs():
+    with pytest.raises(ValueError, match="finite"):
+        backtest_close_to_close(candles(100), fee_bps=float("nan"))
