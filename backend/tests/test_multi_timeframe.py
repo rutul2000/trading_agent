@@ -63,7 +63,7 @@ def test_stored_multi_timeframe_endpoint_uses_independent_series_and_reports_mis
 
     class Connection:
         def execute(self, query, params):
-            return Cursor(list(reversed(rows_by_tf.get(params[1], []))[-params[2]:]))
+            return Cursor(list(reversed(rows_by_tf.get(params[1], [])))[:params[2]])
 
     @contextmanager
     def fake_connection():
