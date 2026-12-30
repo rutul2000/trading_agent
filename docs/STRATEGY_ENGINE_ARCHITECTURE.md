@@ -109,3 +109,42 @@ The quantitative feature snapshot includes EMA20/50/100/200, RSI, MACD histogram
 - Dashboard integration and authenticated provider-feed verification remain acceptance tasks. Stored endpoints operate only on locally persisted candles and return an explicit error when there is insufficient history.
 
 No live execution is added. Paper-only safety flags remain explicit.
+
+
+## Backtest metric definitions (consolidated research update)
+
+The close-to-close report now separates two statistical units:
+
+- **Bar metrics** describe each evaluated bar, including active-bar win rate,
+  bar-level profit factor, per-bar expectancy and unannualized Sharpe/Sortino.
+- **Trade metrics** aggregate each consecutive directional position from entry
+  through exit/reversal, including entry and exit cost assumptions, trade win
+  rate, trade profit factor, expectancy and average winning/losing trade.
+- **Risk and activity** includes maximum drawdown, return-to-maximum-drawdown
+  (not annualized Calmar), exposure percentage, turnover per evaluated bar and
+  position-change events.
+- Sample warnings call out fewer than 250 evaluated bars or fewer than 30
+  completed directional trades. These are caution thresholds, not proof of
+  statistical significance.
+
+The top-level legacy metric keys remain for compatibility; new consumers should
+prefer the explicitly named nested groups. A reversal is treated as closing the
+prior directional trade and opening a new one. Costs are charged on both sides
+of a reversal. A flat transition charges the closing side to the trade being
+closed.
+
+## Historical depth and multi-timeframe data boundary
+
+Stored endpoints can only analyze candles already persisted in the local
+database. Requesting 500 or 1,000 candles does not create missing history; the
+response must expose the actual available candle count. The current environment
+has previously returned only 120 stored RELIANCE 5-minute candles, which is
+insufficient for a 1,000-bar backtest. Expanding persistence requires a verified
+historical-data ingestion path, instrument-token mapping, exchange-session
+handling, duplicate/upsert policy and provider rate-limit handling. No synthetic
+candles or assumed Kite history capabilities are used.
+
+Multi-timeframe confirmation must use independently retrieved and validated
+5-minute, 15-minute, hourly and daily candle series. Until those series are
+available and freshness-checked independently, the engine must not infer
+higher-timeframe confirmation by resampling the short local series.
