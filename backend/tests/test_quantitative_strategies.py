@@ -36,6 +36,20 @@ def test_quantitative_pipeline_returns_independent_models_and_json_safe_features
     assert result["live_execution_enabled"] is False
 
 
+def test_feature_coverage_and_strategy_agreement_reflect_real_availability():
+    result = evaluate_strategies(candles(120), "5minute")
+    quality = result["data_quality"]
+    ensemble = result["ensemble"]
+
+    assert result["features"]["ema200"] is None
+    assert quality["full_ema200_history_available"] is False
+    assert quality["full_ema200_history_required"] == 200
+    assert quality["available_feature_count"] < quality["total_feature_count"]
+    assert ensemble["feature_coverage"] < 1.0
+    assert ensemble["buy_strategy_count"] + ensemble["sell_strategy_count"] + ensemble["hold_strategy_count"] == 5
+    assert ensemble["directional_strategy_count"] == ensemble["buy_strategy_count"] + ensemble["sell_strategy_count"]
+
+
 def test_quantitative_pipeline_rejects_short_history_and_invalid_ohlcv():
     with pytest.raises(ValueError, match="At least 60"):
         evaluate_strategies(candles(40))
