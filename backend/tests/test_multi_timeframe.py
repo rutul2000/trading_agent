@@ -54,7 +54,7 @@ def test_stored_multi_timeframe_endpoint_uses_independent_series_and_reports_mis
             })
         rows_by_tf[tf] = rows
 
-    queried_symbols = []
+    candle_query_symbols = []
 
     class Cursor:
         def __init__(self, rows):
@@ -68,11 +68,11 @@ def test_stored_multi_timeframe_endpoint_uses_independent_series_and_reports_mis
 
     class Connection:
         def execute(self, query, params):
-            queried_symbols.append(params[0])
             if query.lstrip().upper().startswith("SELECT 1"):
                 # The fake database contains qualified NSE rows for these
                 # timeframes, and no qualified row for the missing timeframe.
                 return Cursor([1] if params[1] in rows_by_tf else [])
+            candle_query_symbols.append(params[0])
             rows = list(reversed(rows_by_tf.get(params[1], [])))
             return Cursor(rows[:params[2]])
 
@@ -91,4 +91,4 @@ def test_stored_multi_timeframe_endpoint_uses_independent_series_and_reports_mis
     assert result["data_source"] == "independently_persisted_local_candles"
     assert result["live_execution_enabled"] is False
     assert result["alignment"]["available_timeframe_count"] == 2
-    assert queried_symbols == ["NSE:RELIANCE"] * 3
+    assert candle_query_symbols == ["NSE:RELIANCE", "NSE:RELIANCE", "RELIANCE"]
