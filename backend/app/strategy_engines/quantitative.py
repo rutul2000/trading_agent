@@ -323,15 +323,21 @@ def backtest_close_to_close(frame: pd.DataFrame, fee_bps: float = 10.0,
     trade_returns: list[float] = []
     current_direction = 0.0
     current_equity = 1.0
-    for direction, bar_return in zip(positions, net):
+    for direction, bar_return in zip(positions, returns):
         if direction != current_direction:
             if current_direction != 0.0:
+                # Charge the closing side of a transition to the trade being closed.
+                current_equity *= max(0.0, 1.0 - cost_rate * abs(current_direction))
                 trade_returns.append((current_equity - 1.0) * 100.0)
             current_direction = direction
             current_equity = 1.0
+            if direction != 0.0:
+                # At a reversal, turnover is two: one close and one new entry.
+                current_equity *= max(0.0, 1.0 - cost_rate * abs(direction))
         if direction != 0.0:
-            current_equity *= max(0.0, 1.0 + float(bar_return))
+            current_equity *= max(0.0, 1.0 + float(direction * bar_return))
     if current_direction != 0.0:
+        current_equity *= max(0.0, 1.0 - cost_rate * abs(current_direction))
         trade_returns.append((current_equity - 1.0) * 100.0)
 
     trade_wins = [x for x in trade_returns if x > 0]
