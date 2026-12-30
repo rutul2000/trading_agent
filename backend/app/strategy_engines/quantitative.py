@@ -264,55 +264,136 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
 
 def backtest_close_to_close(frame: pd.DataFrame, fee_bps: float = 10.0,
                             slippage_bps: float = 5.0) -> dict[str, Any]:
-    """Small transparent research backtest using prior-bar ensemble signal.
+    """Chronological close-to-close baseline with separate bar and trade metrics.
 
-    Signal at bar t is applied to return t->t+1. Costs are charged on position
-    changes. This is a baseline, not an execution simulator.
+    A signal formed at close t is applied to the next close-to-close return.
+    Position-change costs are charged on the bar where the new position applies.
+    This is not an intrabar or broker-fill simulator.
     """
-    if fee_bps < 0 or slippage_bps < 0:
-        raise ValueError("Costs cannot be negative")
-    required = ["open","high","low","close","volume"]
+    if not np.isfinite(fee_bps) or not np.isfinite(slippage_bps) or fee_bps < 0 or slippage_bps < 0:
+        raise ValueError("Costs must be finite and cannot be negative")
+    required = ["open", "high", "low", "close", "volume"]
     if any(c not in frame for c in required):
         raise ValueError("OHLCV columns are required")
     data = frame.copy()
-    # Build signal only from history available through each bar.
-    positions = []
+    for col in required:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=required)
+    data = data[(data.close > 0) & (data.low > 0) & (data.high >= data.low) &
+                (data.high >= data[["open", "close"]].max(axis=1)) &
+                (data.low <= data[["open", "close"]].min(axis=1))]
+    if "time" in data:
+        data = data.sort_values("time")
     warmup = 60
-    for i in range(warmup, len(data)-1):
-        try:
-            result = evaluate_strategies(data.iloc[:i+1], str(data.attrs.get("timeframe","unknown")))
-            positions.append(1 if result["ensemble"]["action"]=="BUY" else
-                             -1 if result["ensemble"]["action"]=="SELL" else 0)
-        except ValueError:
-            positions.append(0)
-    if not positions:
-        return {"trade_count":0,"reason":"Insufficient history for a walk-forward backtest.",
-                "paper_trading":True,"live_execution_enabled":False}
-    returns = data.close.pct_change().iloc[warmup+1:].to_numpy(dtype=float)
-    positions = np.asarray(positions,dtype=float)
-    n=min(len(returns),len(positions)); returns=returns[:n]; positions=positions[:n]
-    prior = np.r_[0.0,positions[:-1]]
-    turnover = np.abs(positions-prior)
-    costs = turnover*(fee_bps+slippage_bps)/10000
-    net = positions*returns-costs
-    equity = np.cumprod(1+net)
-    peak = np.maximum.accumulate(np.r_[1.0,equity])[1:]
-    drawdown = (peak-equity)/peak
-    wins = net[net>0]; losses=net[net<0]
-    mean = float(np.mean(net)) if len(net) else 0.0
-    std = float(np.std(net,ddof=1)) if len(net)>1 else 0.0
-    downside = net[net<0]
-    return {"bar_count":int(n),"trade_count":int(np.sum(turnover>0)),
-      "total_return_pct":round(float((equity[-1]-1)*100),3) if n else 0.0,
-      "win_rate_pct":round(float(np.mean(net[positions!=0]>0)*100),2) if np.any(positions!=0) else None,
-      "profit_factor":round(float(wins.sum()/abs(losses.sum())),3) if len(losses) and len(wins) else None,
-      "expectancy_per_bar_pct":round(mean*100,5),
-      "max_drawdown_pct":round(float(np.max(drawdown)*100),3) if n else 0.0,
-      "sharpe_unannualized":round(mean/std,3) if std else None,
-      "sortino_unannualized":round(mean/float(np.std(downside,ddof=1)),3)
-          if len(downside)>1 and np.std(downside,ddof=1)>0 else None,
-      "fees_bps":fee_bps,"slippage_bps":slippage_bps,
-      "method":"walk_forward_close_to_close_prior_bar_signal",
-      "limitations":["No intrabar stop/target simulation","No market impact or partial fills",
-                     "No portfolio capital/exposure constraints","Use session-aware data and a final holdout"],
-      "paper_trading":True,"live_execution_enabled":False}
+    if len(data) <= warmup + 1:
+        return {
+            "bar_count": 0, "trade_count": 0,
+            "reason": "Insufficient history after the 60-bar warm-up.",
+            "paper_trading": True, "live_execution_enabled": False,
+        }
+
+    positions = []
+    for i in range(warmup, len(data) - 1):
+        result = evaluate_strategies(
+            data.iloc[:i + 1], str(data.attrs.get("timeframe", "unknown"))
+        )
+        action = result["ensemble"]["action"]
+        positions.append(1.0 if action == "BUY" else -1.0 if action == "SELL" else 0.0)
+
+    close_returns = data.close.pct_change().iloc[warmup + 1:].to_numpy(dtype=float)
+    positions = np.asarray(positions, dtype=float)
+    n = min(len(close_returns), len(positions))
+    returns, positions = close_returns[:n], positions[:n]
+    prior = np.r_[0.0, positions[:-1]]
+    turnover = np.abs(positions - prior)
+    cost_rate = (fee_bps + slippage_bps) / 10000.0
+    costs = turnover * cost_rate
+    gross = positions * returns
+    net = gross - costs
+    equity = np.cumprod(1.0 + net)
+    peaks = np.maximum.accumulate(np.r_[1.0, equity])[1:] if n else np.array([])
+    drawdown = (peaks - equity) / peaks if n else np.array([])
+    wins, losses = net[net > 0], net[net < 0]
+    mean = float(np.mean(net)) if n else 0.0
+    std = float(np.std(net, ddof=1)) if n > 1 else 0.0
+    downside = net[net < 0]
+    downside_std = float(np.std(downside, ddof=1)) if len(downside) > 1 else 0.0
+
+    # Aggregate consecutive non-flat exposures into completed directional trades.
+    trade_returns: list[float] = []
+    current_direction = 0.0
+    current_equity = 1.0
+    for direction, bar_return in zip(positions, net):
+        if direction != current_direction:
+            if current_direction != 0.0:
+                trade_returns.append((current_equity - 1.0) * 100.0)
+            current_direction = direction
+            current_equity = 1.0
+        if direction != 0.0:
+            current_equity *= max(0.0, 1.0 + float(bar_return))
+    if current_direction != 0.0:
+        trade_returns.append((current_equity - 1.0) * 100.0)
+
+    trade_wins = [x for x in trade_returns if x > 0]
+    trade_losses = [x for x in trade_returns if x < 0]
+    gross_trade_profit = sum(trade_wins)
+    gross_trade_loss = abs(sum(trade_losses))
+    total_return = float((equity[-1] - 1.0) * 100.0) if n else 0.0
+    max_dd = float(np.max(drawdown) * 100.0) if n else 0.0
+    exposure = float(np.mean(positions != 0.0) * 100.0) if n else 0.0
+    turnover_per_bar = float(np.sum(turnover) / n) if n else 0.0
+    warnings = []
+    if n < 250:
+        warnings.append("Fewer than 250 evaluated bars: treat results as a small sample.")
+    if len(trade_returns) < 30:
+        warnings.append("Fewer than 30 completed directional trades: trade statistics are unstable.")
+    if not np.any(positions != 0):
+        warnings.append("No directional exposure was taken in the evaluated period.")
+
+    return {
+        "bar_count": int(n),
+        "trade_count": len(trade_returns),
+        "total_return_pct": round(total_return, 3),
+        "bar_metrics": {
+            "active_bar_win_rate_pct": round(float(np.mean(net[positions != 0] > 0) * 100), 2)
+                if np.any(positions != 0) else None,
+            "profit_factor": round(float(wins.sum() / abs(losses.sum())), 3)
+                if len(losses) and len(wins) else None,
+            "expectancy_per_bar_pct": round(mean * 100, 5),
+            "sharpe_unannualized": round(mean / std, 3) if std else None,
+            "sortino_unannualized": round(mean / downside_std, 3) if downside_std else None,
+        },
+        "trade_metrics": {
+            "win_rate_pct": round(len(trade_wins) / len(trade_returns) * 100, 2)
+                if trade_returns else None,
+            "profit_factor": round(gross_trade_profit / gross_trade_loss, 3)
+                if gross_trade_loss else None,
+            "expectancy_pct": round(float(np.mean(trade_returns)), 5)
+                if trade_returns else None,
+            "average_winning_trade_pct": round(float(np.mean(trade_wins)), 5)
+                if trade_wins else None,
+            "average_losing_trade_pct": round(float(np.mean(trade_losses)), 5)
+                if trade_losses else None,
+            "completed_trade_returns_pct": [round(x, 5) for x in trade_returns],
+        },
+        "risk_and_activity": {
+            "max_drawdown_pct": round(max_dd, 3),
+            "return_to_max_drawdown": round(total_return / max_dd, 3) if max_dd > 0 else None,
+            "exposure_pct": round(exposure, 2),
+            "turnover_per_bar": round(turnover_per_bar, 4),
+            "position_change_events": int(np.sum(turnover > 0)),
+        },
+        "fees_bps": float(fee_bps),
+        "slippage_bps": float(slippage_bps),
+        "method": "walk_forward_close_to_close_prior_bar_signal",
+        "sample_warnings": warnings,
+        "limitations": [
+            "No intrabar stop/target simulation",
+            "No market impact, partial fills, taxes or funding",
+            "No portfolio capital, exposure or instrument lot-size constraints",
+            "No session-aware annualization; Sharpe and Sortino are unannualized",
+            "Use chronological validation and a final untouched holdout",
+        ],
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
