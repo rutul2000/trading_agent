@@ -70,3 +70,21 @@ def test_quality_rejects_unsupported_timeframe_and_bad_limits():
         analyze_candle_quality([], "2hour", requested_limit=10)
     with pytest.raises(ValueError, match="requested_limit"):
         analyze_candle_quality([], "5minute", requested_limit=0)
+
+
+def test_ingestion_validator_rejects_bad_rows_and_deduplicates_by_timestamp():
+    from app.strategy_engines.candle_quality import validate_and_deduplicate_candles
+
+    rows = [
+        candle(epoch(10, 0), 100),
+        candle(epoch(10, 5), 101),
+        candle(epoch(10, 0), 102),  # later valid copy wins
+        candle(epoch(10, 10), -1),  # invalid price
+        {"time": epoch(10, 15), "open": 100, "high": 99,
+         "low": 98, "close": 99, "volume": 100},  # invalid OHLC range
+    ]
+    accepted, stats = validate_and_deduplicate_candles(rows)
+
+    assert [item["time"] for item in accepted] == [epoch(10, 0), epoch(10, 5)]
+    assert accepted[0]["open"] == 102
+    assert stats == {"received": 5, "accepted": 2, "rejected": 2, "duplicates": 1}
