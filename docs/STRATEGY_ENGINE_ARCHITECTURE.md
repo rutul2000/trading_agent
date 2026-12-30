@@ -163,3 +163,16 @@ freshness ceiling is configurable with `max_age_hours`; users should tune it
 to the instrument and timeframe and account for market holidays and session
 closures. This is a diagnostic, not a calibrated probability or an order
 instruction.
+
+
+## Stored candle quality diagnostics
+
+`GET /api/quantitative/stored/data-quality?symbol=RELIANCE&timeframe=5minute&limit=500&max_age_hours=24`
+reports the number of persisted candles, unique timestamps, requested-history
+coverage, duplicate/out-of-order timestamps, OHLCV integrity failures,
+potential missing intraday bars within the same NSE trading session and latest
+candle freshness. The endpoint is read-only. It does not repair data, resample
+timeframes or create synthetic candles. Overnight and cross-session gaps are
+not treated as missing intraday bars. A healthy status means no detected issue
+within the requested sample and configured checks; it is not proof that the
+provider supplied every exchange event.
