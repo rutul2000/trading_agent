@@ -1,0 +1,281 @@
+"""Deterministic quantitative strategy research models.
+
+Signals are generated from completed OHLCV bars only. The module is deliberately
+provider-agnostic and does not execute orders or fetch market data.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+import numpy as np
+import pandas as pd
+
+
+@dataclass(frozen=True)
+class StrategyResult:
+    name: str
+    action: str
+    score: float
+    evidence: tuple[str, ...]
+    risks: tuple[str, ...]
+
+
+def _finite(value: Any) -> float | None:
+    try:
+        x = float(value)
+        return x if np.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    loss = -delta.clip(upper=0).ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    rs = gain / loss.replace(0, np.nan)
+    out = 100 - 100 / (1 + rs)
+    out = out.mask((loss == 0) & (gain > 0), 100)
+    return out.mask((gain == 0) & (loss > 0), 0)
+
+
+def _indicators(frame: pd.DataFrame) -> dict[str, Any]:
+    c, h, l, v = frame.close, frame.high, frame.low, frame.volume
+    ema = {p: c.ewm(span=p, adjust=False, min_periods=p).mean() for p in (20, 50, 100, 200)}
+    delta = c.diff()
+    macd = c.ewm(span=12, adjust=False, min_periods=12).mean() - c.ewm(span=26, adjust=False, min_periods=26).mean()
+    macd_signal = macd.ewm(span=9, adjust=False, min_periods=9).mean()
+    tr = pd.concat([h-l, (h-c.shift()).abs(), (l-c.shift()).abs()], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    up, down = h.diff(), -l.diff()
+    plus_dm = up.where((up > down) & (up > 0), 0.0)
+    minus_dm = down.where((down > up) & (down > 0), 0.0)
+    atr_safe = atr.replace(0, np.nan)
+    plus_di = 100 * plus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / atr_safe
+    minus_di = 100 * minus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / atr_safe
+    dx = 100 * (plus_di-minus_di).abs() / (plus_di+minus_di).replace(0, np.nan)
+    adx = dx.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    mid = c.rolling(20, min_periods=20).mean()
+    std = c.rolling(20, min_periods=20).std(ddof=0)
+    upper, lower = mid + 2*std, mid - 2*std
+    avg_vol = v.rolling(20, min_periods=10).mean()
+    typical = (h+l+c)/3
+    vwap = (typical*v).cumsum()/v.cumsum().replace(0, np.nan)
+    return {
+        "ema": ema, "rsi": _rsi(c), "macd_hist": macd-macd_signal,
+        "atr": atr, "plus_di": plus_di, "minus_di": minus_di, "adx": adx,
+        "bb_mid": mid, "bb_upper": upper, "bb_lower": lower,
+        "bb_width": (upper-lower)/mid.replace(0, np.nan),
+        "bb_pct_b": (c-lower)/(upper-lower).replace(0, np.nan),
+        "relative_volume": v/avg_vol.replace(0, np.nan),
+        "vwap": vwap, "donchian_high": h.shift(1).rolling(20, min_periods=20).max(),
+        "donchian_low": l.shift(1).rolling(20, min_periods=20).min(),
+        "roc": c.pct_change(10)*100, "zscore": (c-mid)/std.replace(0, np.nan),
+        "realized_vol": c.pct_change().rolling(20, min_periods=10).std()*np.sqrt(252),
+        "obv": (np.sign(c.diff()).fillna(0)*v).cumsum(),
+        "mfi_proxy": typical*v,
+        "cmf_flow": (((c-l)-(h-c))/(h-l).replace(0, np.nan))*v,
+    }
+
+
+def classify_regime(frame: pd.DataFrame, ind: Mapping[str, Any]) -> dict[str, Any]:
+    """Transparent rule-based regime baseline; HMM is intentionally not implied."""
+    c = float(frame.close.iloc[-1])
+    atr = _finite(ind["atr"].iloc[-1])
+    adx = _finite(ind["adx"].iloc[-1])
+    e20, e50 = _finite(ind["ema"][20].iloc[-1]), _finite(ind["ema"][50].iloc[-1])
+    width = _finite(ind["bb_width"].iloc[-1])
+    if None in (atr, adx, e20, e50, width):
+        regime = "unknown"
+    elif atr/c >= 0.035 or (width is not None and width >= 0.12):
+        regime = "high_volatility"
+    elif adx >= 22 and e20 > e50:
+        regime = "bull_trend"
+    elif adx >= 22 and e20 < e50:
+        regime = "bear_trend"
+    else:
+        regime = "range"
+    return {"regime": regime, "adx": adx, "atr_pct": (atr/c*100 if atr is not None and c else None),
+            "bollinger_width": width, "method": "transparent_rules_v1"}
+
+
+def _result(name: str, score: float, evidence: list[str], risks: list[str] | None = None) -> StrategyResult:
+    score = float(np.clip(score, -100, 100))
+    action = "BUY" if score >= 25 else "SELL" if score <= -25 else "HOLD"
+    return StrategyResult(name, action, round(score, 2), tuple(evidence), tuple(risks or []))
+
+
+def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict[str, Any]:
+    required = ["open", "high", "low", "close", "volume"]
+    missing = [x for x in required if x not in frame]
+    if missing:
+        raise ValueError("Missing OHLCV columns: " + ", ".join(missing))
+    data = frame.copy()
+    for col in required:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=required)
+    data = data[(data.close > 0) & (data.low > 0) & (data.high >= data.low) &
+                (data.high >= data[["open", "close"]].max(axis=1)) &
+                (data.low <= data[["open", "close"]].min(axis=1))]
+    if len(data) < 60:
+        raise ValueError(f"At least 60 valid candles are required; received {len(data)}")
+    data = data.sort_values("time") if "time" in data else data
+    ind = _indicators(data)
+    last = len(data)-1
+    get = lambda key: _finite(ind[key].iloc[last])
+    price = float(data.close.iloc[-1])
+    ema = {p: _finite(ind["ema"][p].iloc[-1]) for p in (20,50,100,200)}
+    adx, pdi, mdi, rsi = get("adx"), get("plus_di"), get("minus_di"), get("rsi")
+    macd, roc, atr = get("macd_hist"), get("roc"), get("atr")
+    rv, vwap = get("relative_volume"), get("vwap")
+    results: list[StrategyResult] = []
+
+    # Trend/momentum model: EMA stack, DMI/ADX, MACD and ROC.
+    trend = 0.0
+    valid = 0
+    for fast, slow, weight in ((20,50,25),(50,100,20),(100,200,15)):
+        if ema[fast] is not None and ema[slow] is not None:
+            trend += weight if ema[fast] > ema[slow] else -weight
+            valid += weight
+    if adx is not None and pdi is not None and mdi is not None:
+        trend += (20 if pdi > mdi else -20) * min(adx/30,1)
+        valid += 20
+    if macd is not None:
+        trend += 10 if macd > 0 else -10
+        valid += 10
+    if roc is not None:
+        trend += float(np.clip(roc*2,-10,10))
+        valid += 10
+    results.append(_result("trend_momentum", trend*100/max(valid,1),
+        [f"EMA20/50/100/200={ema}", f"ADX={adx}, +DI={pdi}, -DI={mdi}", f"MACD histogram={macd}, ROC10={roc}"],
+        [] if valid >= 60 else ["Trend feature coverage is incomplete."]))
+
+    # Mean reversion model: only given range/low-trend regime, never blindly fade trends.
+    pct_b, z, rsi = get("bb_pct_b"), get("zscore"), get("rsi")
+    regime = classify_regime(data, ind)
+    mr = 0.0
+    if regime["regime"] == "range":
+        if z is not None: mr += float(np.clip(-z*22,-45,45))
+        if pct_b is not None: mr += float(np.clip((0.5-pct_b)*70,-35,35))
+        if rsi is not None: mr += 20 if rsi < 30 else -20 if rsi > 70 else 0
+    else:
+        mr = 0.0
+    results.append(_result("mean_reversion", mr,
+        [f"Regime gate={regime['regime']}", f"Bollinger %B={pct_b}, z-score={z}, RSI={rsi}"],
+        [] if regime["regime"] == "range" else ["Mean-reversion entries suppressed outside range regime."]))
+
+    # Breakout model: previous 20-bar Donchian boundary and volume expansion.
+    dh, dl = get("donchian_high"), get("donchian_low")
+    breakout = 0.0
+    if dh is not None and price > dh: breakout = 65 if rv is not None and rv >= 1.5 else 35
+    elif dl is not None and price < dl: breakout = -65 if rv is not None and rv >= 1.5 else -35
+    results.append(_result("breakout_structure", breakout,
+        [f"Donchian20 prior high={dh}, low={dl}", f"Relative volume={rv}"],
+        ["Opening-range, volume-profile and failed-breakout confirmation require session/profile inputs."]))
+
+    # Volatility model: expansion/compression context, directional only on boundary break.
+    width_series = ind["bb_width"].dropna()
+    width_pct = float((width_series <= width_series.iloc[-1]).mean()*100) if len(width_series) else None
+    volatility = 0.0
+    if atr is not None and dh is not None and dl is not None:
+        if price > dh and width_pct is not None and width_pct <= 30: volatility = 35
+        elif price < dl and width_pct is not None and width_pct <= 30: volatility = -35
+    results.append(_result("volatility_expansion", volatility,
+        [f"ATR={atr}, Bollinger width percentile={width_pct}"],
+        ["India VIX is not supplied by OHLCV; external verified VIX feed required."]))
+
+    # Volume flow context (OBV slope and Chaikin money-flow proxy).
+    obv = ind["obv"].tail(10)
+    cmf_den = data.volume.tail(20).sum()
+    cmf = float(ind["cmf_flow"].tail(20).sum()/cmf_den) if cmf_den else None
+    flow = 0.0
+    if len(obv) >= 2: flow += 50 if obv.iloc[-1] > obv.iloc[0] else -50
+    if cmf is not None: flow += float(np.clip(cmf*100,-50,50))
+    results.append(_result("volume_flow", flow,
+        [f"OBV 10-bar direction={'up' if len(obv)>1 and obv.iloc[-1]>obv.iloc[0] else 'down'}", f"CMF={cmf}"]))
+
+    # Multi-timeframe confirmations are only added when actual independent series are supplied.
+    scores = [r.score for r in results]
+    active = [r for r in results if r.score != 0]
+    # Regime-aware weights: trend/breakout in trends; mean reversion in range.
+    weights = {"trend_momentum": 0.30, "mean_reversion": 0.10, "breakout_structure": 0.25,
+               "volatility_expansion": 0.15, "volume_flow": 0.20}
+    if regime["regime"] in ("bull_trend","bear_trend"):
+        weights = {"trend_momentum":0.40,"mean_reversion":0.0,"breakout_structure":0.25,
+                   "volatility_expansion":0.15,"volume_flow":0.20}
+    elif regime["regime"] == "range":
+        weights = {"trend_momentum":0.15,"mean_reversion":0.35,"breakout_structure":0.15,
+                   "volatility_expansion":0.10,"volume_flow":0.25}
+    ensemble = sum(r.score*weights[r.name] for r in results)
+    agreement = abs(sum(1 if r.score>15 else -1 if r.score < -15 else 0 for r in results))/max(len(results),1)
+    coverage = sum(1 for r in results if r.evidence)/len(results)
+    action = "BUY" if ensemble >= 25 else "SELL" if ensemble <= -25 else "HOLD"
+    return {
+        "timeframe": timeframe, "price": price,
+        "strategies": [{"name":r.name,"action":r.action,"score":r.score,
+                        "evidence":list(r.evidence),"risks":list(r.risks)} for r in results],
+        "regime": regime, "ensemble": {"action":action,"score":round(ensemble,2),
+          "agreement":round(agreement,3),"feature_coverage":round(coverage,3),
+          "weights":weights,"confidence_note":"Agreement/coverage heuristic, not probability."},
+        "features": {k: (v if isinstance(v,dict) else get(k)) for k,v in ind.items()
+                     if k not in ("obv","mfi_proxy","cmf_flow")},
+        "data_quality": {"valid_candles":len(data),"minimum_required":60,
+                         "timeframe_specific_rules":True},
+        "paper_trading":True,"live_execution_enabled":False,
+    }
+
+
+def backtest_close_to_close(frame: pd.DataFrame, fee_bps: float = 10.0,
+                            slippage_bps: float = 5.0) -> dict[str, Any]:
+    """Small transparent research backtest using prior-bar ensemble signal.
+
+    Signal at bar t is applied to return t->t+1. Costs are charged on position
+    changes. This is a baseline, not an execution simulator.
+    """
+    if fee_bps < 0 or slippage_bps < 0:
+        raise ValueError("Costs cannot be negative")
+    required = ["open","high","low","close","volume"]
+    if any(c not in frame for c in required):
+        raise ValueError("OHLCV columns are required")
+    data = frame.copy()
+    # Build signal only from history available through each bar.
+    positions = []
+    warmup = 60
+    for i in range(warmup, len(data)-1):
+        try:
+            result = evaluate_strategies(data.iloc[:i+1], str(data.attrs.get("timeframe","unknown")))
+            positions.append(1 if result["ensemble"]["action"]=="BUY" else
+                             -1 if result["ensemble"]["action"]=="SELL" else 0)
+        except ValueError:
+            positions.append(0)
+    if not positions:
+        return {"trade_count":0,"reason":"Insufficient history for a walk-forward backtest.",
+                "paper_trading":True,"live_execution_enabled":False}
+    returns = data.close.pct_change().iloc[warmup+1:].to_numpy(dtype=float)
+    positions = np.asarray(positions[:-1],dtype=float)
+    n=min(len(returns),len(positions)); returns=returns[:n]; positions=positions[:n]
+    prior = np.r_[0.0,positions[:-1]]
+    turnover = np.abs(positions-prior)
+    costs = turnover*(fee_bps+slippage_bps)/10000
+    net = positions*returns-costs
+    equity = np.cumprod(1+net)
+    peak = np.maximum.accumulate(np.r_[1.0,equity])[1:]
+    drawdown = (peak-equity)/peak
+    wins = net[net>0]; losses=net[net<0]
+    mean = float(np.mean(net)) if len(net) else 0.0
+    std = float(np.std(net,ddof=1)) if len(net)>1 else 0.0
+    downside = net[net<0]
+    return {"bar_count":int(n),"trade_count":int(np.sum(turnover>0)),
+      "total_return_pct":round(float((equity[-1]-1)*100),3) if n else 0.0,
+      "win_rate_pct":round(float(np.mean(net[positions!=0]>0)*100),2) if np.any(positions!=0) else None,
+      "profit_factor":round(float(wins.sum()/abs(losses.sum())),3) if len(losses) and len(wins) else None,
+      "expectancy_per_bar_pct":round(mean*100,5),
+      "max_drawdown_pct":round(float(np.max(drawdown)*100),3) if n else 0.0,
+      "sharpe_unannualized":round(mean/std,3) if std else None,
+      "sortino_unannualized":round(mean/float(np.std(downside,ddof=1)),3)
+          if len(downside)>1 and np.std(downside,ddof=1)>0 else None,
+      "fees_bps":fee_bps,"slippage_bps":slippage_bps,
+      "method":"walk_forward_close_to_close_prior_bar_signal",
+      "limitations":["No intrabar stop/target simulation","No market impact or partial fills",
+                     "No portfolio capital/exposure constraints","Use session-aware data and a final holdout"],
+      "paper_trading":True,"live_execution_enabled":False}
