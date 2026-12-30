@@ -217,8 +217,7 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
         "regime": regime, "ensemble": {"action":action,"score":round(ensemble,2),
           "agreement":round(agreement,3),"feature_coverage":round(coverage,3),
           "weights":weights,"confidence_note":"Agreement/coverage heuristic, not probability."},
-        "features": {k: (v if isinstance(v,dict) else get(k)) for k,v in ind.items()
-                     if k not in ("obv","mfi_proxy","cmf_flow")},
+        "features": {"ema20": ema[20], "ema50": ema[50], "ema100": ema[100], "ema200": ema[200], "rsi14": get("rsi"), "macd_histogram": macd, "atr14": atr, "adx14": adx, "plus_di": pdi, "minus_di": mdi, "bollinger_width": get("bb_width"), "bollinger_pct_b": pct_b, "relative_volume": rv, "vwap": vwap, "donchian_high": dh, "donchian_low": dl, "roc10": roc, "zscore20": z, "realized_volatility": get("realized_vol")},
         "data_quality": {"valid_candles":len(data),"minimum_required":60,
                          "timeframe_specific_rules":True},
         "paper_trading":True,"live_execution_enabled":False,
@@ -252,7 +251,7 @@ def backtest_close_to_close(frame: pd.DataFrame, fee_bps: float = 10.0,
         return {"trade_count":0,"reason":"Insufficient history for a walk-forward backtest.",
                 "paper_trading":True,"live_execution_enabled":False}
     returns = data.close.pct_change().iloc[warmup+1:].to_numpy(dtype=float)
-    positions = np.asarray(positions[:-1],dtype=float)
+    positions = np.asarray(positions,dtype=float)
     n=min(len(returns),len(positions)); returns=returns[:n]; positions=positions[:n]
     prior = np.r_[0.0,positions[:-1]]
     turnover = np.abs(positions-prior)
