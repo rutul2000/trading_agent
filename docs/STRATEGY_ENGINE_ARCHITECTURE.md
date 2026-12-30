@@ -82,3 +82,30 @@ accepts normalized feature payloads. Live option-chain/Greeks, futures OI and
 rollover, market breadth/sector data, FII/DII feeds, multi-timeframe candle
 aggregation, walk-forward backtesting and paper-portfolio integration remain
 separate follow-on work. No live broker execution is introduced.
+
+
+## Quantitative strategy research API
+
+The consolidated branch adds a separate OHLCV research pipeline:
+
+- `POST /api/quantitative/analyze`: validates supplied candles and returns independent trend/momentum, mean-reversion, breakout/structure, volatility-expansion and volume-flow model outputs, a transparent rule-based market regime, and a regime-weighted ensemble.
+- `POST /api/quantitative/backtest`: chronological close-to-close baseline. Each bar's signal is calculated using history through that bar and applied to the next close-to-close return. Fee and slippage assumptions are explicit.
+- `GET /api/quantitative/stored/analyze?symbol=RELIANCE&timeframe=5minute&limit=500`: evaluates the latest candles already stored by the existing Kite CLI history route.
+- `GET /api/quantitative/stored/backtest?symbol=RELIANCE&timeframe=5minute&limit=1000`: backtests stored candles with configurable fee/slippage basis points.
+
+The quantitative feature snapshot includes EMA20/50/100/200, RSI, MACD histogram, ATR, ADX/+DI/-DI, Bollinger width/%B, relative volume, VWAP, Donchian boundaries, ROC, z-score, per-bar realized volatility, CCI, Stochastic RSI, lag-one autocorrelation, absolute-return volatility clustering, a rolling mean-shift diagnostic and an experimental rescaled-range Hurst estimate.
+
+### Known research limitations
+
+- The first regime classifier is an interpretable rule baseline, not an HMM. HMM/clustering and model selection need a separate trained, walk-forward validated research module.
+- The Hurst value is experimental and must not be treated as a predictive signal.
+- Opening-range breakout, volume profile/value area, Fibonacci, pivot-based structure and failed-breakout retest logic require session-aware swing/profile implementations.
+- Multi-timeframe confirmation needs independent candle histories for each timeframe; it is not inferred by resampling one incomplete series.
+- Option Greeks, IV skew/term structure, gamma exposure and contract ranking need verified option-chain snapshots and underlying/expiry data. The existing options engine is directional context only.
+- Futures calendar spreads, rollover history and contract-level OI need verified historical derivatives data.
+- Index/sector breadth, VIX and FII/DII data require independently verified feeds. These are not synthesized from an individual equity's OHLCV.
+- ML models, SHAP, calibrated probabilities and final holdout reporting are not included in this baseline.
+- Backtest is a transparent research baseline, not a production fill simulator. It does not model intrabar stop/target execution, partial fills, market impact, taxes, funding, contract lot sizing or portfolio capital constraints. Do not use its results as a live-performance claim.
+- Dashboard integration and authenticated provider-feed verification remain acceptance tasks. Stored endpoints operate only on locally persisted candles and return an explicit error when there is insufficient history.
+
+No live execution is added. Paper-only safety flags remain explicit.
