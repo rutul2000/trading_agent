@@ -34,6 +34,7 @@ from .scheduler import trading_scheduler
 from .routes.daily_suggestions import router as daily_suggestions_router
 from .routes.kite_cli import router as kite_cli_router
 from .routes.strategy_engines import router as strategy_engines_router
+from .routes.quantitative import router as quantitative_router
 
 
 # ==================== Lifespan ====================
@@ -70,6 +71,7 @@ app = FastAPI(
 app.include_router(daily_suggestions_router)
 app.include_router(kite_cli_router)
 app.include_router(strategy_engines_router)
+app.include_router(quantitative_router)
 
 app.add_middleware(
     CORSMiddleware,
