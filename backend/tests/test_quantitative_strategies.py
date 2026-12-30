@@ -59,6 +59,56 @@ def test_quantitative_pipeline_rejects_short_history_and_invalid_ohlcv():
         evaluate_strategies(bad.iloc[:1])
 
 
+def test_relative_volume_uses_prior_sessions_same_time_without_lookahead():
+    rows = []
+    # Six prior sessions provide a same-time baseline; current-session bars
+    # are deliberately much larger and must not contaminate that baseline.
+    for day in range(6):
+        stamp = datetime(2026, 1, 5 + day, 8, 40, tzinfo=timezone.utc)  # 14:10 IST
+        rows.append({
+            "time": int(stamp.timestamp()), "open": 100, "high": 101,
+            "low": 99, "close": 100, "volume": 1000,
+        })
+    current_day = datetime(2026, 1, 12, 3, 45, tzinfo=timezone.utc)  # 09:15 IST
+    for i in range(60):
+        stamp = current_day + timedelta(minutes=5*i)
+        price = 100 + i * 0.05
+        rows.append({
+            "time": int(stamp.timestamp()), "open": price - 0.1,
+            "high": price + 0.5, "low": price - 0.5,
+            "close": price, "volume": 5000,
+        })
+    # Last bar is 14:10 IST, matching the six prior-session observations.
+    result = evaluate_strategies(pd.DataFrame(rows), "5minute")
+    assert result["features"]["relative_volume"] == pytest.approx(5.0)
+    assert result["features"]["relative_volume_method"] == "prior_sessions_same_time_median"
+    assert result["features"]["relative_volume_session_aware"] is True
+    assert result["features"]["relative_volume_session_sample_count"] == 6
+
+
+def test_relative_volume_labels_rolling_fallback_when_session_history_is_insufficient():
+    result = evaluate_strategies(candles(80), "5minute")
+    assert result["features"]["relative_volume_method"] == "rolling_20_bar_fallback"
+    assert result["features"]["relative_volume_session_aware"] is False
+    assert result["features"]["relative_volume_session_sample_count"] < 5
+
+
+def test_volume_flow_exposes_obv_cmf_components_and_conflict_warning():
+    frame = candles(100, drift=0.0)
+    # A sequence of falling closes with closes near each bar's high makes
+    # OBV bearish while the Chaikin money-flow proxy remains positive.
+    for i in range(90, 100):
+        close = 110.0 - (i - 90) * 0.2
+        frame.loc[i, ["open", "high", "low", "close"]] = [
+            close - 0.5, close + 0.1, close - 2.0, close
+        ]
+    result = evaluate_strategies(frame, "5minute")
+    volume_flow = next(x for x in result["strategies"] if x["name"] == "volume_flow")
+    assert any("contribution=" in item and "OBV" in item for item in volume_flow["evidence"])
+    assert any("CMF=" in item and "contribution=" in item for item in volume_flow["evidence"])
+    assert any("disagree" in warning.lower() for warning in volume_flow["risks"])
+
+
 def test_walk_forward_backtest_reports_costs_and_risk_metrics():
     result = backtest_close_to_close(candles(150), fee_bps=8, slippage_bps=4)
     assert result["bar_count"] > 0
