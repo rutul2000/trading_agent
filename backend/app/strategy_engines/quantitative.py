@@ -360,6 +360,15 @@ def backtest_close_to_close(frame: pd.DataFrame, fee_bps: float = 10.0,
         "bar_count": int(n),
         "trade_count": len(trade_returns),
         "total_return_pct": round(total_return, 3),
+        # Compatibility aliases; detailed definitions live in the nested metric groups.
+        "win_rate_pct": round(len(trade_wins) / len(trade_returns) * 100, 2)
+            if trade_returns else None,
+        "profit_factor": round(gross_trade_profit / gross_trade_loss, 3)
+            if gross_trade_loss else None,
+        "expectancy_per_bar_pct": round(mean * 100, 5),
+        "max_drawdown_pct": round(max_dd, 3),
+        "sharpe_unannualized": round(mean / std, 3) if std else None,
+        "sortino_unannualized": round(mean / downside_std, 3) if downside_std else None,
         "bar_metrics": {
             "active_bar_win_rate_pct": round(float(np.mean(net[positions != 0] > 0) * 100), 2)
                 if np.any(positions != 0) else None,
