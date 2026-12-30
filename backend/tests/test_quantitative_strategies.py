@@ -92,3 +92,19 @@ def test_backtest_separates_trade_metrics_from_bar_metrics_and_reports_sample_si
 def test_backtest_rejects_non_finite_costs():
     with pytest.raises(ValueError, match="finite"):
         backtest_close_to_close(candles(100), fee_bps=float("nan"))
+
+
+def test_stored_symbol_resolution_prefers_qualified_nse_history_and_keeps_legacy_fallback():
+    import sqlite3
+    from app.routes.quantitative import _resolve_stored_symbol
+
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE candles (symbol TEXT, timeframe TEXT)")
+    con.execute("INSERT INTO candles VALUES (?, ?)", ("NSE:RELIANCE", "5minute"))
+    con.execute("INSERT INTO candles VALUES (?, ?)", ("RELIANCE", "day"))
+
+    assert _resolve_stored_symbol(con, "RELIANCE", "5minute") == "NSE:RELIANCE"
+    assert _resolve_stored_symbol(con, "RELIANCE", "day") == "RELIANCE"
+    assert _resolve_stored_symbol(con, "NFO:RELIANCE", "5minute") == "NFO:RELIANCE"
+    assert _resolve_stored_symbol(con, "nse:reliance", "5minute") == "NSE:RELIANCE"
+    con.close()
