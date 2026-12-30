@@ -7,11 +7,15 @@ on:
       - "backend/app/routes/quantitative.py"
       - "backend/app/routes/strategy_engines.py"
       - "backend/app/routes/kite_cli.py"
-      - "backend/app/data/manager.py"\n      - "backend/app/market_universe.py"\n      - "backend/app/routes/daily_suggestions.py"
+      - "backend/app/data/manager.py"
+      - "backend/app/market_universe.py"
+      - "backend/app/routes/daily_suggestions.py"
       - "backend/tests/test_strategy_*.py"
       - "backend/tests/test_quantitative_strategies.py"
       - "backend/tests/test_multi_timeframe.py"
-      - "backend/tests/test_candle_quality.py"\n      - "backend/tests/test_market_universe.py"\n      - "backend/tests/test_daily_suggestions.py"
+      - "backend/tests/test_candle_quality.py"
+      - "backend/tests/test_market_universe.py"
+      - "backend/tests/test_daily_suggestions.py"
       - ".github/workflows/strategy-tests.yml"
   push:
     branches: [main]
