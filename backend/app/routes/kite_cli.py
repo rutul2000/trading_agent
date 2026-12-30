@@ -17,6 +17,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger(__name__)
+
+from ..strategy_engines.candle_quality import validate_and_deduplicate_candles
 router = APIRouter(prefix="/api/kite-cli", tags=["kite-cli"])
 active_cli_streams: set[str] = set()
 
@@ -172,6 +174,7 @@ async def history(
     )
     rows = data if isinstance(data, list) else data.get("candles", data.get("data", []))
     candles = []
+    parse_rejected = 0
     for row in rows or []:
         try:
             if isinstance(row, dict):
@@ -185,9 +188,12 @@ async def history(
                 epoch = int(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp())
             candles.append({"time": epoch, "open": float(o), "high": float(h),
                             "low": float(l), "close": float(c), "volume": float(v or 0)})
-        except (KeyError, TypeError, ValueError, IndexError):
+        except (KeyError, TypeError, ValueError, IndexError, OverflowError):
+            parse_rejected += 1
             continue
-    candles.sort(key=lambda item: item["time"])
+    candles, ingestion = validate_and_deduplicate_candles(candles)
+    ingestion["rejected"] += parse_rejected
+    ingestion["received"] += parse_rejected
     if candles:
         from ..db import get_connection
         with get_connection() as con:
@@ -200,6 +206,7 @@ async def history(
     return {
         "symbol": normalized, "interval": interval, "candles": candles,
         "provider": "zerodha_kite_cli", "source": "historical_market_data",
+        "ingestion": {**ingestion, "stored": len(candles), "write_mode": "upsert_by_symbol_timeframe_timestamp"},
         "paper_trading": True, "live_execution_enabled": False,
     }
 

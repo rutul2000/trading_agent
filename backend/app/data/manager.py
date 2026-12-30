@@ -10,6 +10,7 @@ from typing import Callable, Optional
 from ..brokers.base import Candle, Quote, Exchange
 from ..brokers.factory import broker_factory
 from ..db import get_connection
+from ..strategy_engines.candle_quality import validate_and_deduplicate_candles
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +219,22 @@ class DataManager:
                 float(candle.open), float(candle.high), float(candle.low),
                 float(candle.close), float(candle.volume),
             ))
+        normalized, ingestion = validate_and_deduplicate_candles([
+            {"time": row[2], "open": row[3], "high": row[4], "low": row[5],
+             "close": row[6], "volume": row[7]}
+            for row in rows
+        ])
+        rows = [
+            (symbol.upper(), timeframe, item["time"], item["open"], item["high"],
+             item["low"], item["close"], item["volume"])
+            for item in normalized
+        ]
+        if ingestion["rejected"] or ingestion["duplicates"]:
+            logger.warning(
+                "Historical candle quality for %s %s: received=%s accepted=%s rejected=%s duplicates=%s",
+                symbol, timeframe, ingestion["received"], ingestion["accepted"],
+                ingestion["rejected"], ingestion["duplicates"],
+            )
         if rows:
             with get_connection() as con:
                 con.executemany(
