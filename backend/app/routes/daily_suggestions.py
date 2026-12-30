@@ -89,7 +89,7 @@ def _new_state(total):
     return {"cursor":0,"total":total,"processed":0,"fresh":set(),"success":0,"suggestions":{},"errors":[]}
 
 
-def _snapshot(state, timeframe, preset, name):
+def _snapshot(state, timeframe, preset, name, universe_metadata=None):
     rows=list(state["suggestions"].values())
     rows.sort(key=lambda x:(x["action"]!="BUY",-x["score"] if x["action"]=="BUY" else x["score"]))
     trending = sorted(rows, key=lambda x:(x["score"] + min(20, max(0, x["relative_volume"]-1)*5)), reverse=True)
@@ -106,6 +106,9 @@ def _snapshot(state, timeframe, preset, name):
             "hold_count":sum(x["action"]=="HOLD" for x in rows),"suggestions":rows,
             "refresh_errors":state["errors"][-10:],
             "universe_note":f"{name}; processed in bounded batches using fresh Kite CLI historical candles.",
+            "universe_source": (universe_metadata or {}).get("source"),
+            "universe_stale": bool((universe_metadata or {}).get("stale", False)),
+            "universe_warning": (universe_metadata or {}).get("warning"),
             "method":"Deterministic EMA, RSI, MACD and relative-volume scoring; trending ranks momentum and relative volume.",
             "paper_trading":True,"live_execution_enabled":False}
 
@@ -158,4 +161,4 @@ async def daily_suggestions(
                     state["fresh"].add(symbol)
                 result=_score(symbol,candles,timeframe,local,epoch)
                 if result: state["suggestions"][symbol]=result
-        return _snapshot(state,timeframe,universe,selected["name"])
+        return _snapshot(state,timeframe,universe,selected["name"],selected)
