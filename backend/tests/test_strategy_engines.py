@@ -75,3 +75,15 @@ def test_recommendation_creates_atr_risk_levels_and_separates_confidence():
     assert result.stop_loss == 97
     assert result.targets == (106, 109)
     assert 0 < result.confidence <= 1
+
+
+
+def test_recommendation_deduplicates_engine_inputs():
+    from app.strategy_engines.core import EngineSignal
+    result = RecommendationEngine().recommend([
+        EngineSignal(EngineType.EQUITY, 80, .8, .8),
+        EngineSignal(EngineType.EQUITY, -100, 1, .1),
+        EngineSignal(EngineType.MARKET, 50, .5, .8),
+    ], price=100, atr=2)
+    assert result.engine_scores["equity"] == 80
+    assert len(result.engine_scores) == 2
