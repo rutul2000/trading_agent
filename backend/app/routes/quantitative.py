@@ -85,10 +85,11 @@ def analyze_stored_candles(
     if limit < 60 or limit > 2000:
         raise HTTPException(status_code=400, detail="limit must be between 60 and 2000.")
     with get_connection() as con:
+        resolved_symbol = _resolve_stored_symbol(con, symbol, timeframe)
         rows = con.execute(
             "SELECT time, open, high, low, close, volume FROM candles "
             "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
-            (symbol.strip().upper(), timeframe, limit),
+            (resolved_symbol, timeframe, limit),
         ).fetchall()
     candles = [dict(row) for row in reversed(rows)]
     if len(candles) < 60:
@@ -120,10 +121,11 @@ def backtest_stored_candles(
     if limit < 100 or limit > 2000:
         raise HTTPException(status_code=400, detail="limit must be between 100 and 2000.")
     with get_connection() as con:
+        resolved_symbol = _resolve_stored_symbol(con, symbol, timeframe)
         rows = con.execute(
             "SELECT time, open, high, low, close, volume FROM candles "
             "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
-            (symbol.strip().upper(), timeframe, limit),
+            (resolved_symbol, timeframe, limit),
         ).fetchall()
     candles = [dict(row) for row in reversed(rows)]
     if len(candles) < 100:
@@ -217,10 +219,11 @@ def analyze_stored_multi_timeframe(
     timeframe_results = []
     with get_connection() as con:
         for timeframe in requested:
+            resolved_symbol = _resolve_stored_symbol(con, normalized_symbol, timeframe)
             rows = con.execute(
                 "SELECT time, open, high, low, close, volume FROM candles "
                 "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
-                (normalized_symbol, timeframe, limit),
+                (resolved_symbol, timeframe, limit),
             ).fetchall()
             candles = [dict(row) for row in reversed(rows)]
             if len(candles) < 60:
