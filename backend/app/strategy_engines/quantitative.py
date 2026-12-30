@@ -271,7 +271,7 @@ def backtest_close_to_close(frame: pd.DataFrame, fee_bps: float = 10.0,
     This is not an intrabar or broker-fill simulator.
     """
     if not np.isfinite(fee_bps) or not np.isfinite(slippage_bps) or fee_bps < 0 or slippage_bps < 0:
-        raise ValueError("Costs must be finite and cannot be negative")
+        raise ValueError("Costs cannot be negative and must be finite")
     required = ["open", "high", "low", "close", "volume"]
     if any(c not in frame for c in required):
         raise ValueError("OHLCV columns are required")
