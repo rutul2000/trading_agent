@@ -18,6 +18,40 @@ TIMEFRAME_SECONDS = {
 IST = ZoneInfo("Asia/Kolkata")
 
 
+def validate_and_deduplicate_candles(
+    candles: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Validate normalized OHLCV rows and keep the last valid row per timestamp."""
+    by_timestamp: dict[int, dict[str, Any]] = {}
+    rejected = 0
+    duplicates = 0
+    for row in candles:
+        try:
+            stamp = int(row["time"])
+            values = {key: float(row[key]) for key in ("open", "high", "low", "close", "volume")}
+            o, h, low, close, volume = (values[k] for k in ("open", "high", "low", "close", "volume"))
+            if stamp <= 0 or not all(math.isfinite(value) for value in values.values()):
+                raise ValueError("non-finite or invalid timestamp")
+            if min(o, h, low, close) <= 0 or volume < 0:
+                raise ValueError("non-positive price or negative volume")
+            if h < max(o, low, close) or low > min(o, h, close):
+                raise ValueError("inconsistent OHLC range")
+            normalized = {"time": stamp, **values}
+        except (KeyError, TypeError, ValueError, OverflowError):
+            rejected += 1
+            continue
+        if stamp in by_timestamp:
+            duplicates += 1
+        by_timestamp[stamp] = normalized
+    accepted = [by_timestamp[key] for key in sorted(by_timestamp)]
+    return accepted, {
+        "received": len(candles),
+        "accepted": len(accepted),
+        "rejected": rejected,
+        "duplicates": duplicates,
+    }
+
+
 def analyze_candle_quality(
     candles: list[dict[str, Any]],
     timeframe: str,
