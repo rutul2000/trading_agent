@@ -45,7 +45,7 @@ def performance_metrics(trade_returns_pct: Iterable[float],
     return {
         "trade_count": len(trades),
         "win_rate_pct": round(len(wins) / len(trades) * 100, 2) if trades else None,
-        "profit_factor": round(gross_profit / gross_loss, 3) if gross_loss else (None if not wins else float("inf")),
+        "profit_factor": round(gross_profit / gross_loss, 3) if gross_loss else None,
         "expectancy_pct": round(expectancy, 4) if expectancy is not None else None,
         "max_drawdown_pct": round(max_drawdown * 100, 3),
         "period_sharpe_unannualized": round(sharpe, 3) if sharpe is not None else None,
