@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from ..strategy_engines.quantitative import evaluate_strategies, backtest_close_to_close
 from ..strategy_engines.multi_timeframe import summarize_timeframe_alignment
+from ..strategy_engines.candle_quality import analyze_candle_quality
 from ..db import get_connection
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
@@ -126,6 +127,47 @@ def backtest_stored_candles(
         "latest_candle_time": candles[-1]["time"],
     }
     return result
+
+
+@router.get("/stored/data-quality")
+def inspect_stored_candle_quality(
+    symbol: str,
+    timeframe: str = "5minute",
+    limit: int = 500,
+    max_age_hours: float = 24.0,
+):
+    """Inspect stored OHLCV integrity, history coverage, gaps and freshness."""
+    normalized_symbol = symbol.strip().upper()
+    allowed = {"minute", "1minute", "3minute", "5minute", "10minute",
+               "15minute", "30minute", "60minute", "day"}
+    if not normalized_symbol or len(normalized_symbol) > 40:
+        raise HTTPException(status_code=400, detail="Invalid symbol.")
+    if timeframe not in allowed:
+        raise HTTPException(status_code=400, detail="Unsupported timeframe.")
+    if limit < 1 or limit > 2000:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 2000.")
+    if not 0 < max_age_hours <= 24 * 365:
+        raise HTTPException(status_code=400, detail="max_age_hours must be greater than 0 and at most 8760.")
+    with get_connection() as con:
+        rows = con.execute(
+            "SELECT time, open, high, low, close, volume FROM candles "
+            "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
+            (normalized_symbol, timeframe, limit),
+        ).fetchall()
+    candles = [dict(row) for row in reversed(rows)]
+    try:
+        quality = analyze_candle_quality(
+            candles, timeframe, requested_limit=limit, max_age_hours=max_age_hours
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "symbol": normalized_symbol,
+        "data_source": "local_candles_database",
+        "quality": quality,
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
 
 
 @router.get("/stored/multi-timeframe")
