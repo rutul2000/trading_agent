@@ -2,7 +2,6 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import numpy as np
-import pandas as pd
 
 from app.routes import quantitative
 from app.strategy_engines.multi_timeframe import summarize_timeframe_alignment
@@ -55,15 +54,27 @@ def test_stored_multi_timeframe_endpoint_uses_independent_series_and_reports_mis
             })
         rows_by_tf[tf] = rows
 
+    queried_symbols = []
+
     class Cursor:
         def __init__(self, rows):
             self.rows = rows
+
         def fetchall(self):
             return self.rows
 
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+
     class Connection:
         def execute(self, query, params):
-            return Cursor(list(reversed(rows_by_tf.get(params[1], [])))[:params[2]])
+            queried_symbols.append(params[0])
+            if query.lstrip().upper().startswith("SELECT 1"):
+                # The fake database contains qualified NSE rows for these
+                # timeframes, and no qualified row for the missing timeframe.
+                return Cursor([1] if params[1] in rows_by_tf else [])
+            rows = list(reversed(rows_by_tf.get(params[1], [])))
+            return Cursor(rows[:params[2]])
 
     @contextmanager
     def fake_connection():
@@ -80,3 +91,4 @@ def test_stored_multi_timeframe_endpoint_uses_independent_series_and_reports_mis
     assert result["data_source"] == "independently_persisted_local_candles"
     assert result["live_execution_enabled"] is False
     assert result["alignment"]["available_timeframe_count"] == 2
+    assert queried_symbols == ["NSE:RELIANCE"] * 3
