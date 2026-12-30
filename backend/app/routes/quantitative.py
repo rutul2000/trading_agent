@@ -117,4 +117,10 @@ def backtest_stored_candles(
     result["symbol"] = symbol.strip().upper()
     result["timeframe"] = timeframe
     result["data_source"] = "local_candles_database"
+    result["history"] = {
+        "available_valid_candles": len(candles),
+        "requested_limit": limit,
+        "requested_history_fully_available": len(candles) >= limit,
+        "latest_candle_time": candles[-1]["time"],
+    }
     return result
