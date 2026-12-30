@@ -39,6 +39,55 @@ def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
     return out.mask((gain == 0) & (loss > 0), 0)
 
 
+def _relative_volume_diagnostic(frame: pd.DataFrame, rolling: pd.Series) -> dict[str, Any]:
+    """Compare a bar with prior NSE sessions at the same local time, without lookahead.
+
+    At least five prior-session observations are required. Otherwise the latest
+    rolling 20-bar ratio is returned as an explicitly labelled fallback.
+    """
+    fallback = _finite(rolling.iloc[-1]) if len(rolling) else None
+    result = {
+        "value": fallback,
+        "method": "rolling_20_bar_fallback",
+        "session_aware": False,
+        "session_sample_count": 0,
+    }
+    if "time" not in frame.columns:
+        return result
+    try:
+        timestamps = pd.to_datetime(frame["time"], errors="coerce", utc=True, unit="s")
+        invalid = timestamps.isna()
+        if invalid.any():
+            timestamps.loc[invalid] = pd.to_datetime(
+                frame.loc[invalid, "time"], errors="coerce", utc=True
+            )
+        local = timestamps.dt.tz_convert("Asia/Kolkata")
+        latest = local.iloc[-1]
+        if pd.isna(latest):
+            return result
+        same_slot = (
+            (local.dt.hour == latest.hour)
+            & (local.dt.minute == latest.minute)
+            & (local.dt.date < latest.date())
+        )
+        historical = pd.to_numeric(frame.loc[same_slot, "volume"], errors="coerce").dropna()
+        historical = historical[historical >= 0]
+        sample_count = int(len(historical))
+        result["session_sample_count"] = sample_count
+        if sample_count >= 5:
+            baseline = float(historical.median())
+            current = _finite(frame["volume"].iloc[-1])
+            if baseline > 0 and current is not None:
+                result.update({
+                    "value": current / baseline,
+                    "method": "prior_sessions_same_time_median",
+                    "session_aware": True,
+                })
+        return result
+    except (TypeError, ValueError, AttributeError):
+        return result
+
+
 def _indicators(frame: pd.DataFrame) -> dict[str, Any]:
     c, h, l, v = frame.close, frame.high, frame.low, frame.volume
     ema = {p: c.ewm(span=p, adjust=False, min_periods=p).mean() for p in (20, 50, 100, 200)}
@@ -132,7 +181,8 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
     ema = {p: _finite(ind["ema"][p].iloc[-1]) for p in (20,50,100,200)}
     adx, pdi, mdi, rsi = get("adx"), get("plus_di"), get("minus_di"), get("rsi")
     macd, roc, atr = get("macd_hist"), get("roc"), get("atr")
-    rv, vwap = get("relative_volume"), get("vwap")
+    rv_info = _relative_volume_diagnostic(data, ind["relative_volume"])
+    rv, vwap = rv_info["value"], get("vwap")
     results: list[StrategyResult] = []
 
     # Trend/momentum model: EMA stack, DMI/ADX, MACD and ROC.
@@ -175,7 +225,8 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
     if dh is not None and price > dh: breakout = 65 if rv is not None and rv >= 1.5 else 35
     elif dl is not None and price < dl: breakout = -65 if rv is not None and rv >= 1.5 else -35
     results.append(_result("breakout_structure", breakout,
-        [f"Donchian20 prior high={dh}, low={dl}", f"Relative volume={rv}"],
+        [f"Donchian20 prior high={dh}, low={dl}",
+         f"Relative volume={rv} (method={rv_info['method']}, prior-session samples={rv_info['session_sample_count']})"],
         ["Opening-range, volume-profile and failed-breakout confirmation require session/profile inputs."]))
 
     # Volatility model: expansion/compression context, directional only on boundary break.
@@ -193,11 +244,17 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
     obv = ind["obv"].tail(10)
     cmf_den = data.volume.tail(20).sum()
     cmf = float(ind["cmf_flow"].tail(20).sum()/cmf_den) if cmf_den else None
-    flow = 0.0
-    if len(obv) >= 2: flow += 50 if obv.iloc[-1] > obv.iloc[0] else -50
-    if cmf is not None: flow += float(np.clip(cmf*100,-50,50))
+    obv_direction = "up" if len(obv) > 1 and obv.iloc[-1] > obv.iloc[0] else "down"
+    obv_score = (50.0 if obv_direction == "up" else -50.0) if len(obv) >= 2 else 0.0
+    cmf_score = float(np.clip(cmf * 100, -50, 50)) if cmf is not None else 0.0
+    flow = obv_score + cmf_score
+    flow_risks = []
+    if cmf is not None and obv_score != 0 and cmf_score != 0 and np.sign(obv_score) != np.sign(cmf_score):
+        flow_risks.append("OBV direction and CMF disagree; volume-flow score is a net of conflicting signals.")
     results.append(_result("volume_flow", flow,
-        [f"OBV 10-bar direction={'up' if len(obv)>1 and obv.iloc[-1]>obv.iloc[0] else 'down'}", f"CMF={cmf}"]))
+        [f"OBV 10-bar direction={obv_direction}, contribution={obv_score}",
+         f"CMF={cmf}, contribution={round(cmf_score, 4)}",
+         f"Combined volume-flow score={round(flow, 4)}"], flow_risks))
 
     # Multi-timeframe confirmations are only added when actual independent series are supplied.
     scores = [r.score for r in results]
@@ -224,7 +281,11 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
         "rsi14": get("rsi"), "macd_histogram": macd, "atr14": atr,
         "adx14": adx, "plus_di": pdi, "minus_di": mdi,
         "bollinger_width": get("bb_width"), "bollinger_pct_b": pct_b,
-        "relative_volume": rv, "vwap": vwap, "donchian_high": dh,
+        "relative_volume": rv,
+        "relative_volume_method": rv_info["method"],
+        "relative_volume_session_aware": rv_info["session_aware"],
+        "relative_volume_session_sample_count": rv_info["session_sample_count"],
+        "vwap": vwap, "donchian_high": dh,
         "donchian_low": dl, "roc10": roc, "zscore20": z,
         "realized_volatility": get("realized_vol"),
     }
