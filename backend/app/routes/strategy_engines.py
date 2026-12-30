@@ -5,12 +5,27 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from ..strategy_engines.features import build_feature_snapshot
+from ..strategy_engines.evaluation import performance_metrics
+
 from ..strategy_engines import (
     EquityEngine, FuturesEngine, MarketEngine, OptionsEngine,
     RecommendationEngine,
 )
 
 router = APIRouter(prefix="/api/strategy-engines", tags=["strategy-engines"])
+
+
+class FeatureSnapshotRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=40)
+    timeframe: str = Field(min_length=1, max_length=20)
+    candles: list[dict[str, Any]] = Field(min_length=1)
+    max_age_seconds: int | None = Field(default=None, ge=0)
+
+
+class PerformanceMetricsRequest(BaseModel):
+    trade_returns_pct: list[float] = Field(default_factory=list)
+    period_returns_pct: list[float] | None = None
 
 
 class EngineAnalysisRequest(BaseModel):
@@ -65,3 +80,28 @@ def analyze_engines(request: EngineAnalysisRequest):
         "live_execution_enabled": False,
         "confidence_note": "Heuristic signal strength and data coverage, not probability of profit.",
     }
+
+
+
+@router.post("/features")
+def feature_snapshot(request: FeatureSnapshotRequest):
+    """Validate OHLCV history and return shared technical features."""
+    snapshot = build_feature_snapshot(
+        request.candles, request.symbol, request.timeframe,
+        max_age_seconds=request.max_age_seconds,
+    )
+    return {
+        "symbol": snapshot.symbol,
+        "timeframe": snapshot.timeframe,
+        "as_of": snapshot.as_of,
+        "features": snapshot.features,
+        "data_quality": snapshot.data_quality,
+    }
+
+
+@router.post("/performance-metrics")
+def calculate_performance(request: PerformanceMetricsRequest):
+    """Calculate descriptive backtest metrics from supplied chronological returns."""
+    return performance_metrics(
+        request.trade_returns_pct, request.period_returns_pct
+    )
