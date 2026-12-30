@@ -71,10 +71,15 @@ def _indicators(frame: pd.DataFrame) -> dict[str, Any]:
         "vwap": vwap, "donchian_high": h.shift(1).rolling(20, min_periods=20).max(),
         "donchian_low": l.shift(1).rolling(20, min_periods=20).min(),
         "roc": c.pct_change(10)*100, "zscore": (c-mid)/std.replace(0, np.nan),
-        "realized_vol": c.pct_change().rolling(20, min_periods=10).std()*np.sqrt(252),
+        "realized_vol": c.pct_change().rolling(20, min_periods=10).std(),
         "obv": (np.sign(c.diff()).fillna(0)*v).cumsum(),
         "mfi_proxy": typical*v,
         "cmf_flow": (((c-l)-(h-c))/(h-l).replace(0, np.nan))*v,
+        "cci": ((typical-typical.rolling(20, min_periods=20).mean()) / (0.015*(typical-typical.rolling(20, min_periods=20).mean()).abs().rolling(20, min_periods=20).mean())),
+        "stoch_rsi": ((_rsi(c)-_rsi(c).rolling(14, min_periods=14).min()) / (_rsi(c).rolling(14, min_periods=14).max()-_rsi(c).rolling(14, min_periods=14).min()).replace(0, np.nan)),
+        "autocorrelation_1": c.pct_change().rolling(60, min_periods=30).corr(c.pct_change().shift(1)),
+        "volatility_clustering": c.pct_change().abs().rolling(60, min_periods=30).corr(c.pct_change().abs().shift(1)),
+        "change_point_z": ((c.rolling(20, min_periods=20).mean()-c.shift(20).rolling(60, min_periods=40).mean()) / c.pct_change().rolling(60, min_periods=40).std().replace(0, np.nan)),
     }
 
 
@@ -210,6 +215,14 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
     agreement = abs(sum(1 if r.score>15 else -1 if r.score < -15 else 0 for r in results))/max(len(results),1)
     coverage = sum(1 for r in results if r.evidence)/len(results)
     action = "BUY" if ensemble >= 25 else "SELL" if ensemble <= -25 else "HOLD"
+    returns_for_hurst = data.close.pct_change().dropna().tail(120).to_numpy(dtype=float)
+    hurst = None
+    if len(returns_for_hurst) >= 60:
+        centered = returns_for_hurst - np.mean(returns_for_hurst)
+        cumulative = np.cumsum(centered)
+        scale = float(np.std(returns_for_hurst))
+        rs = (float(np.max(cumulative)-np.min(cumulative))/scale) if scale > 0 else 0
+        hurst = float(np.log(rs)/np.log(len(returns_for_hurst))) if rs > 0 else None
     return {
         "timeframe": timeframe, "price": price,
         "strategies": [{"name":r.name,"action":r.action,"score":r.score,
