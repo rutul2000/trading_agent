@@ -37,5 +37,9 @@ class MarketEngine(BaseEngine):
             risks.append("Market breadth coverage is incomplete; avoid using this as a broad-market filter.")
         if vix is None:
             risks.append("India VIX unavailable; volatility regime is unknown.")
+        elif vix >= 25:
+            risks.append(f"India VIX is elevated at {vix:.1f}; volatility and gap risk are high.")
+        elif vix >= 20:
+            risks.append(f"India VIX is elevated at {vix:.1f}; use conservative risk limits.")
         return self._signal(self.engine_type, score, [f"{n}: {v:+.0f}" for n, v, _ in checks],
                             risks, used, 90, {"india_vix": vix, "features_available": len(checks)})
