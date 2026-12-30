@@ -212,8 +212,25 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
         weights = {"trend_momentum":0.15,"mean_reversion":0.35,"breakout_structure":0.15,
                    "volatility_expansion":0.10,"volume_flow":0.25}
     ensemble = sum(r.score*weights[r.name] for r in results)
-    agreement = abs(sum(1 if r.score>15 else -1 if r.score < -15 else 0 for r in results))/max(len(results),1)
-    coverage = sum(1 for r in results if r.evidence)/len(results)
+    buy_count = sum(r.action == "BUY" for r in results)
+    sell_count = sum(r.action == "SELL" for r in results)
+    hold_count = sum(r.action == "HOLD" for r in results)
+    directional_count = buy_count + sell_count
+    # Net directional consensus across all engines: opposing BUY/SELL signals cancel.
+    agreement = abs(buy_count - sell_count) / max(directional_count, 1)
+    # Measure indicator availability rather than whether evidence strings exist.
+    feature_values = {
+        "ema20": ema[20], "ema50": ema[50], "ema100": ema[100], "ema200": ema[200],
+        "rsi14": get("rsi"), "macd_histogram": macd, "atr14": atr,
+        "adx14": adx, "plus_di": pdi, "minus_di": mdi,
+        "bollinger_width": get("bb_width"), "bollinger_pct_b": pct_b,
+        "relative_volume": rv, "vwap": vwap, "donchian_high": dh,
+        "donchian_low": dl, "roc10": roc, "zscore20": z,
+        "realized_volatility": get("realized_vol"),
+    }
+    available_features = sum(value is not None for value in feature_values.values())
+    missing_features = [name for name, value in feature_values.items() if value is None]
+    coverage = available_features / len(feature_values)
     action = "BUY" if ensemble >= 25 else "SELL" if ensemble <= -25 else "HOLD"
     returns_for_hurst = data.close.pct_change().dropna().tail(120).to_numpy(dtype=float)
     hurst = None
@@ -229,9 +246,17 @@ def evaluate_strategies(frame: pd.DataFrame, timeframe: str = "5minute") -> dict
                         "evidence":list(r.evidence),"risks":list(r.risks)} for r in results],
         "regime": regime, "ensemble": {"action":action,"score":round(ensemble,2),
           "agreement":round(agreement,3),"feature_coverage":round(coverage,3),
-          "weights":weights,"confidence_note":"Agreement/coverage heuristic, not probability."},
-        "features": {"ema20": ema[20], "ema50": ema[50], "ema100": ema[100], "ema200": ema[200], "rsi14": get("rsi"), "macd_histogram": macd, "atr14": atr, "adx14": adx, "plus_di": pdi, "minus_di": mdi, "bollinger_width": get("bb_width"), "bollinger_pct_b": pct_b, "relative_volume": rv, "vwap": vwap, "donchian_high": dh, "donchian_low": dl, "roc10": roc, "zscore20": z, "realized_volatility": get("realized_vol")},
+          "buy_strategy_count":buy_count,"sell_strategy_count":sell_count,
+          "hold_strategy_count":hold_count,"directional_strategy_count":directional_count,
+          "weights":weights,
+          "confidence_note":"Directional agreement and indicator availability are diagnostics, not probability."},
+        "features": feature_values,
         "data_quality": {"valid_candles":len(data),"minimum_required":60,
+                         "full_ema200_history_required":200,
+                         "full_ema200_history_available":len(data) >= 200,
+                         "available_feature_count":available_features,
+                         "total_feature_count":len(feature_values),
+                         "missing_features":missing_features,
                          "timeframe_specific_rules":True},
         "paper_trading":True,"live_execution_enabled":False,
     }
