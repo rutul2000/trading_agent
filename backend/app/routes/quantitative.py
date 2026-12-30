@@ -15,6 +15,26 @@ from ..db import get_connection
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
 
+def _resolve_stored_symbol(con, symbol: str, timeframe: str) -> str:
+    """Prefer exchange-qualified NSE equity history, retaining legacy fallback.
+
+    Explicitly qualified symbols are never rewritten: derivative contracts and
+    non-NSE instruments must retain their exchange identity.
+    """
+    normalized = symbol.strip().upper()
+    if ":" in normalized:
+        return normalized
+
+    qualified = f"NSE:{normalized}"
+    row = con.execute(
+        "SELECT 1 FROM candles WHERE symbol=? AND timeframe=? LIMIT 1",
+        (qualified, timeframe),
+    ).fetchone()
+    if row:
+        return qualified
+    return normalized
+
+
 class CandleResearchRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=40)
     timeframe: str = Field(min_length=1, max_length=20)
@@ -149,10 +169,11 @@ def inspect_stored_candle_quality(
     if not 0 < max_age_hours <= 24 * 365:
         raise HTTPException(status_code=400, detail="max_age_hours must be greater than 0 and at most 8760.")
     with get_connection() as con:
+        resolved_symbol = _resolve_stored_symbol(con, normalized_symbol, timeframe)
         rows = con.execute(
             "SELECT time, open, high, low, close, volume FROM candles "
             "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
-            (normalized_symbol, timeframe, limit),
+            (resolved_symbol, timeframe, limit),
         ).fetchall()
     candles = [dict(row) for row in reversed(rows)]
     try:
@@ -163,6 +184,7 @@ def inspect_stored_candle_quality(
         raise HTTPException(status_code=400, detail=str(exc))
     return {
         "symbol": normalized_symbol,
+        "resolved_storage_symbol": resolved_symbol,
         "data_source": "local_candles_database",
         "quality": quality,
         "paper_trading": True,
