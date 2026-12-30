@@ -57,3 +57,28 @@ All engines are pure analysis components: they do not connect to a broker or
 place orders. Kite CLI remains read-only. Missing, stale or unverified contract
 data must lower data quality or block contract-level recommendations. Paper
 trading remains enabled and live execution remains disabled.
+
+
+## Shared feature and evaluation APIs
+
+- `POST /api/strategy-engines/features` validates supplied OHLCV candles and
+  returns EMA(20/50), RSI(14), MACD histogram, ATR(14), relative volume and
+  cumulative VWAP, together with candle-count, feature-coverage and freshness
+  diagnostics. It is provider-agnostic and does not fetch market data itself.
+- `POST /api/strategy-engines/performance-metrics` calculates trade win rate,
+  profit factor, expectancy, maximum drawdown and unannualized period Sharpe
+  from caller-supplied chronological returns. It does not claim that supplied
+  returns are a verified backtest.
+
+The feature layer rejects malformed OHLCV rows and never silently fills missing
+indicator values. The caller remains responsible for session-aware freshness
+thresholds and for ensuring candles are adjusted/ordered consistently.
+
+## Deliberate implementation boundary
+
+This PR supplies the reusable analysis foundation, not completed provider
+adapters or production-grade strategy validation. The current engine endpoint
+accepts normalized feature payloads. Live option-chain/Greeks, futures OI and
+rollover, market breadth/sector data, FII/DII feeds, multi-timeframe candle
+aggregation, walk-forward backtesting and paper-portfolio integration remain
+separate follow-on work. No live broker execution is introduced.
