@@ -9,6 +9,7 @@ on:
       - "backend/tests/test_strategy_*.py"
       - "backend/tests/test_quantitative_strategies.py"
       - "backend/tests/test_multi_timeframe.py"
+      - "backend/tests/test_candle_quality.py"
       - ".github/workflows/strategy-tests.yml"
   push:
     branches: [main]
