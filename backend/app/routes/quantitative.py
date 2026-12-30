@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from typing import Any
+from datetime import datetime, timezone
 import pandas as pd
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..strategy_engines.quantitative import evaluate_strategies, backtest_close_to_close
+from ..strategy_engines.multi_timeframe import summarize_timeframe_alignment
 from ..db import get_connection
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
@@ -124,3 +126,74 @@ def backtest_stored_candles(
         "latest_candle_time": candles[-1]["time"],
     }
     return result
+
+
+@router.get("/stored/multi-timeframe")
+def analyze_stored_multi_timeframe(
+    symbol: str,
+    timeframes: str = "5minute,15minute,60minute,day",
+    limit: int = 500,
+    max_age_hours: float = 168.0,
+):
+    """Analyze independently persisted timeframe series; never resample candles."""
+    normalized_symbol = symbol.strip().upper()
+    requested = list(dict.fromkeys(item.strip() for item in timeframes.split(",") if item.strip()))
+    allowed = {"minute", "1minute", "3minute", "5minute", "10minute",
+               "15minute", "30minute", "60minute", "day"}
+    if not normalized_symbol or len(normalized_symbol) > 40:
+        raise HTTPException(status_code=400, detail="Invalid symbol.")
+    if not requested or len(requested) > 6 or any(item not in allowed for item in requested):
+        raise HTTPException(status_code=400, detail="Use 1 to 6 supported, comma-separated timeframes.")
+    if limit < 60 or limit > 2000:
+        raise HTTPException(status_code=400, detail="limit must be between 60 and 2000.")
+    if not 1 <= max_age_hours <= 24 * 365:
+        raise HTTPException(status_code=400, detail="max_age_hours must be between 1 and 8760.")
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    timeframe_results = []
+    with get_connection() as con:
+        for timeframe in requested:
+            rows = con.execute(
+                "SELECT time, open, high, low, close, volume FROM candles "
+                "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
+                (normalized_symbol, timeframe, limit),
+            ).fetchall()
+            candles = [dict(row) for row in reversed(rows)]
+            if len(candles) < 60:
+                timeframe_results.append({
+                    "timeframe": timeframe, "status": "insufficient_history",
+                    "available_candles": len(candles), "minimum_required": 60,
+                    "analysis": None,
+                })
+                continue
+            latest = int(candles[-1]["time"])
+            age_hours = max(0.0, (now - latest) / 3600.0)
+            stale = age_hours > max_age_hours
+            try:
+                analysis = evaluate_strategies(pd.DataFrame(candles), timeframe)
+            except ValueError as exc:
+                timeframe_results.append({
+                    "timeframe": timeframe, "status": "invalid_data",
+                    "available_candles": len(candles), "error": str(exc),
+                    "analysis": None,
+                })
+                continue
+            timeframe_results.append({
+                "timeframe": timeframe,
+                "status": "stale" if stale else "available",
+                "available_candles": len(candles),
+                "latest_candle_time": latest,
+                "age_hours": round(age_hours, 2),
+                "analysis": analysis,
+            })
+
+    alignment = summarize_timeframe_alignment(timeframe_results)
+    return {
+        "symbol": normalized_symbol,
+        "data_source": "independently_persisted_local_candles",
+        "timeframes": timeframe_results,
+        "alignment": alignment,
+        "freshness_policy": {"max_age_hours": max_age_hours},
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
