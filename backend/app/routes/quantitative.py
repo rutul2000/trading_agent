@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..strategy_engines.quantitative import evaluate_strategies, backtest_close_to_close
+from ..db import get_connection
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -46,3 +47,74 @@ def backtest_candles(request: CandleResearchRequest):
         return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+
+@router.get("/stored/analyze")
+def analyze_stored_candles(
+    symbol: str,
+    timeframe: str = "5minute",
+    limit: int = 500,
+):
+    """Analyze the latest locally stored candles; does not fabricate missing data."""
+    if not symbol.strip() or len(symbol) > 40 or len(timeframe) > 20:
+        raise HTTPException(status_code=400, detail="Invalid symbol or timeframe.")
+    if limit < 60 or limit > 2000:
+        raise HTTPException(status_code=400, detail="limit must be between 60 and 2000.")
+    with get_connection() as con:
+        rows = con.execute(
+            "SELECT time, open, high, low, close, volume FROM candles "
+            "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
+            (symbol.strip().upper(), timeframe, limit),
+        ).fetchall()
+    candles = [dict(row) for row in reversed(rows)]
+    if len(candles) < 60:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Only {len(candles)} stored candles available; at least 60 are required.",
+        )
+    try:
+        result = evaluate_strategies(pd.DataFrame(candles), timeframe)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    result["symbol"] = symbol.strip().upper()
+    result["data_source"] = "local_candles_database"
+    result["latest_candle_time"] = candles[-1]["time"]
+    return result
+
+
+@router.get("/stored/backtest")
+def backtest_stored_candles(
+    symbol: str,
+    timeframe: str = "5minute",
+    limit: int = 1000,
+    fee_bps: float = 10.0,
+    slippage_bps: float = 5.0,
+):
+    """Backtest locally stored candles chronologically with explicit cost assumptions."""
+    if not symbol.strip() or len(symbol) > 40 or len(timeframe) > 20:
+        raise HTTPException(status_code=400, detail="Invalid symbol or timeframe.")
+    if limit < 100 or limit > 2000:
+        raise HTTPException(status_code=400, detail="limit must be between 100 and 2000.")
+    with get_connection() as con:
+        rows = con.execute(
+            "SELECT time, open, high, low, close, volume FROM candles "
+            "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
+            (symbol.strip().upper(), timeframe, limit),
+        ).fetchall()
+    candles = [dict(row) for row in reversed(rows)]
+    if len(candles) < 100:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Only {len(candles)} stored candles available; at least 100 are required.",
+        )
+    try:
+        result = backtest_close_to_close(
+            pd.DataFrame(candles), fee_bps=fee_bps, slippage_bps=slippage_bps
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    result["symbol"] = symbol.strip().upper()
+    result["timeframe"] = timeframe
+    result["data_source"] = "local_candles_database"
+    return result
