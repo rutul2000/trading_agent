@@ -46,7 +46,6 @@ def test_market_intelligence_endpoint_rejects_missing_nifty():
 def test_market_intelligence_endpoint_rejects_unverified_inputs_only_as_unusable():
     data = payload()
     data["india_vix"]["provenance"]["verified"] = False
-    with TestClient(app) as client:
-        response = client.post("/api/market-intelligence/analyze", json=data)
+    response = TestClient(app).post("/api/market-intelligence/analyze", json=data)
     assert response.status_code == 200
     assert response.json()["india_vix"]["usable"] is False
