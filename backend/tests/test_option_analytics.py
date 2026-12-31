@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -100,3 +100,32 @@ def test_missing_bid_ask_does_not_create_midpoint():
 def test_invalid_rate_is_rejected():
     with pytest.raises(ValueError):
         analyze_option_chain({"expiry": "2027-01-05", "spot": 25000, "contracts": []}, risk_free_rate=0.9)
+
+
+@pytest.mark.parametrize("age_seconds,expected", [(30, "fresh"), (180, "stale")])
+def test_snapshot_freshness_is_separate_from_provider_status(age_seconds, expected):
+    as_of = datetime(2026, 12, 31, 10, 0, tzinfo=IST)
+    received_at = (as_of.replace() - timedelta(seconds=age_seconds)).isoformat()
+    snapshot = {
+        "snapshot_id": 8, "underlying": "NIFTY", "expiry": "2027-01-05",
+        "spot": 25000, "received_at": received_at, "data_status": "live", "verified": True,
+        "warnings": ["Lot size, IV, Greeks, and OI change are not supplied by this CLI snapshot and remain unavailable."],
+        "contracts": [{"instrument_key": "NFO:NIFTY2710525000CE", "strike": 25000,
+                       "option_type": "CE", "bid": 120, "ask": 122, "ltp": 121}],
+    }
+    result = analyze_option_chain(snapshot, as_of=as_of)
+    assert result["data_status"] == "live"
+    assert result["freshness"]["status"] == expected
+    assert result["freshness"]["usable_for_current_market_decision"] is (expected == "fresh")
+    assert "model-derived" in result["source_warnings"][0]
+    if expected == "stale":
+        assert any("snapshot is stale" in warning for warning in result["source_warnings"])
+
+
+def test_snapshot_without_receipt_timestamp_has_unknown_freshness():
+    result = analyze_option_chain({
+        "expiry": "2027-01-05", "spot": 25000,
+        "contracts": [{"strike": 25000, "option_type": "CE", "bid": 120, "ask": 122, "ltp": 121}],
+    }, as_of=datetime(2026, 12, 31, 10, 0, tzinfo=IST))
+    assert result["freshness"]["status"] == "unknown"
+    assert result["freshness"]["usable_for_current_market_decision"] is False
