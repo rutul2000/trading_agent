@@ -61,7 +61,8 @@ class OptionContractObservation(StrictMarketModel):
     option_type: Literal["CE", "PE"]
     instrument_key: str = Field(min_length=1, max_length=120)
     instrument_token: int | None = Field(default=None, gt=0)
-    lot_size: int = Field(gt=0)
+    # Kite's chain snapshot omits lot size; keep it unknown until joined to a verified instrument master.
+    lot_size: int | None = Field(default=None, gt=0)
     oi: int = Field(ge=0)
     oi_change: int | None = None
     volume: int = Field(ge=0)
