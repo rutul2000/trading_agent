@@ -219,6 +219,7 @@ def latest_option_analytics(
     max_gap_seconds: int = Query(900, ge=1, le=86400),
     risk_free_rate: float = Query(0.06, ge=-0.05, le=0.50),
     dividend_yield: float = Query(0.0, ge=-0.05, le=0.50),
+    max_age_seconds: int = Query(120, ge=1, le=3600),
 ):
     """Calculate model-derived IV/Greeks from the latest persisted option snapshot."""
     from ..market_data.option_snapshots import latest_option_chain_with_oi_changes
@@ -231,7 +232,7 @@ def latest_option_analytics(
             raise HTTPException(404, "No persisted option-chain snapshots found for this underlying/expiry.")
         return analyze_option_chain(
             snapshot, risk_free_rate=risk_free_rate,
-            dividend_yield=dividend_yield,
+            dividend_yield=dividend_yield, max_age_seconds=max_age_seconds,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
