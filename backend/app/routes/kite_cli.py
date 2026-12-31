@@ -215,7 +215,7 @@ def latest_option_snapshot(
 @router.get("/options/analytics/latest")
 def latest_option_analytics(
     underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
-    expiry: str | None = Query(None, pattern=r"^\\d{4}-\\d{2}-\\d{2}$"),
+    expiry: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     max_gap_seconds: int = Query(900, ge=1, le=86400),
     risk_free_rate: float = Query(0.06, ge=-0.05, le=0.50),
     dividend_yield: float = Query(0.0, ge=-0.05, le=0.50),
