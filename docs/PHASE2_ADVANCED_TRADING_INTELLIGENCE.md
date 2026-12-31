@@ -29,6 +29,15 @@ Extend the PR #22 research foundation into six integrated, independently testabl
 - Contract price/OI classifications are diagnostics for the option contract itself; they must not be presented as proof of directional positioning in the underlying.
 - Snapshot collection is explicit via `POST /api/kite-cli/options/snapshots/collect`; latest persisted diagnostics are available via `GET /api/kite-cli/options/snapshots/latest`.
 
+### Options model-derived IV and Greeks
+
+- `GET /api/kite-cli/options/analytics/latest` enriches the latest persisted chain with independently calculated bid-, ask-, midpoint- and LTP-derived IV and Greeks.
+- European Black-Scholes-Merton with explicit continuously compounded annual risk-free rate and dividend-yield assumptions (defaults 6% and 0%, configurable on the endpoint).
+- ACT/365 time to 15:30 Asia/Kolkata on the supplied expiry date. No exchange-holiday adjustment; the expiry date must be verified.
+- Bounded bisection IV solver; invalid, expired, intrinsic-bound and out-of-bracket prices return unavailable reasons.
+- Greeks are per underlying unit: Delta, Gamma, Theta per calendar day, Vega per one volatility percentage point and Rho per one rate percentage point.
+- Quote sources remain separate; midpoint requires both bid and ask. LTP outside the spread is flagged. All IV/Greeks are model-derived, not provider-supplied.
+
 ### 2. Futures intelligence
 - Verified futures contract master and expiry/lot-size identity.
 - Price/OI buildup classification requires both price and OI changes from comparable snapshots.
