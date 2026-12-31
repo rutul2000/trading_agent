@@ -194,7 +194,7 @@ async def collect_option_chain_snapshot(
 @router.get("/options/snapshots/latest")
 def latest_option_snapshot(
     underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
-    expiry: str | None = Query(None, pattern=r"^\\d{4}-\\d{2}-\\d{2}$"),
+    expiry: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     max_gap_seconds: int = Query(900, ge=1, le=86400),
     min_abs_change_pct: float = Query(0.0, ge=0, le=100),
 ):
