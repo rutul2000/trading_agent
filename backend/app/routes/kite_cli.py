@@ -164,6 +164,54 @@ async def options_chain(
         raise HTTPException(502, "Kite CLI returned an incomplete or invalid option-chain payload.")
 
 
+@router.post("/options/snapshots/collect")
+async def collect_option_chain_snapshot(
+    underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
+    strikes: int = Query(10, ge=0, le=25),
+):
+    """Fetch one read-only chain snapshot and append it to local snapshot history."""
+    normalized = underlying.strip().upper()
+    payload = await _run_json("options", "chain", normalized, "--strikes", str(strikes), timeout=30)
+    from ..market_data.kite_options import normalize_kite_option_chain
+    from ..market_data.option_snapshots import persist_option_chain_snapshot
+    try:
+        snapshot = normalize_kite_option_chain(payload)
+        saved = persist_option_chain_snapshot(snapshot)
+    except (TypeError, ValueError, KeyError) as exc:
+        logger.warning("Kite option snapshot rejected or not persisted: %s", exc)
+        raise HTTPException(502, "Kite CLI returned an incomplete or invalid option-chain snapshot.")
+    return {
+        "status": "stored",
+        "snapshot": saved,
+        "window_pcr": snapshot.get("window_pcr"),
+        "pcr_scope": snapshot.get("pcr_scope"),
+        "warnings": snapshot.get("warnings", []),
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
+
+
+@router.get("/options/snapshots/latest")
+def latest_option_snapshot(
+    underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
+    expiry: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    max_gap_seconds: int = Query(900, ge=1, le=86400),
+    min_abs_change_pct: float = Query(0.0, ge=0, le=100),
+):
+    """Read the latest stored chain and calculate deltas only from a comparable prior snapshot."""
+    from ..market_data.option_snapshots import latest_option_chain_with_oi_changes
+    try:
+        result = latest_option_chain_with_oi_changes(
+            underlying, expiry, max_gap_seconds=max_gap_seconds,
+            min_abs_change_pct=min_abs_change_pct,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if result is None:
+        raise HTTPException(404, "No persisted option-chain snapshots found for this underlying/expiry.")
+    return result
+
+
 @router.get("/history")
 async def history(
     symbol: str = Query(..., min_length=3, max_length=48),
