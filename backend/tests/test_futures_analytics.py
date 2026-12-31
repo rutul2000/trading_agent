@@ -30,6 +30,9 @@ def test_duplicate_expiry_rejected():
  exp=date(2027,1,5)
  with pytest.raises(ValueError,match="duplicate"):
   analyze_futures_curve(spot(),[contract(exp,"NFO:A",25050,100,1,1),contract(exp,"NFO:B",25060,100,1,1)],now=NOW)
-def test_timestamp_skew_rejected():
- c=contract(date(2027,1,5),"NFO:X",25050,100,10,50,age=120)
- with pytest.raises(ValueError,match="skew"): analyze_futures_curve(spot(),[c],now=NOW)
+def test_timestamp_skew_marks_contract_unusable():
+ c=contract(date(2027,1,5),"NFO:X",25050,100,10,50,age=90)
+ r=analyze_futures_curve(spot(),[c],now=NOW,max_age_seconds=120,max_timestamp_skew_seconds=60)
+ assert r["contracts"][0]["usable"] is False
+ assert "timestamp" in r["contracts"][0]["unavailable_reason"]
+ assert r["contracts"][0]["basis"] is None
