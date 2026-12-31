@@ -116,8 +116,9 @@ def test_snapshot_freshness_is_separate_from_provider_status(age_seconds, expect
     result = analyze_option_chain(snapshot, as_of=as_of)
     assert result["data_status"] == "live"
     assert result["freshness"]["status"] == expected
-    assert result["freshness"]["usable_for_current_market_decision"] is (expected == "fresh")
+    assert result["freshness"]["usable_for_current_market_research"] is (expected == "fresh")
     assert "model-derived" in result["source_warnings"][0]
+    assert result["warnings"] == result["source_warnings"]
     if expected == "stale":
         assert any("snapshot is stale" in warning for warning in result["source_warnings"])
 
@@ -128,4 +129,4 @@ def test_snapshot_without_receipt_timestamp_has_unknown_freshness():
         "contracts": [{"strike": 25000, "option_type": "CE", "bid": 120, "ask": 122, "ltp": 121}],
     }, as_of=datetime(2026, 12, 31, 10, 0, tzinfo=IST))
     assert result["freshness"]["status"] == "unknown"
-    assert result["freshness"]["usable_for_current_market_decision"] is False
+    assert result["freshness"]["usable_for_current_market_research"] is False
