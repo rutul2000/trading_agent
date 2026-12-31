@@ -130,7 +130,7 @@ def analyze_market_regime(
     add_component("india_vix_risk", vix_score, 0.10)
 
     coverage = available_weight
-    normalized_score = (weighted_score / coverage * 100.0) if coverage else None
+    normalized_score = (weighted_score / coverage * 100.0) if coverage and nifty_ok else None
     regime = "unavailable" if normalized_score is None else "bullish" if normalized_score >= 25 else "bearish" if normalized_score <= -25 else "neutral"
     breadth_rows = []
     for item in breadth:
@@ -138,7 +138,7 @@ def analyze_market_regime(
         breadth_rows.append({
             "universe": item.universe, "advances": item.advances, "declines": item.declines,
             "unchanged": item.unchanged, "total": item.total,
-            "advance_decline_ratio": item.advance_decline_ratio if ok else None,
+            "advance_decline_ratio": (item.advances / item.declines if item.declines else None) if ok else None,
             "advancing_pct": (item.advances / item.total * 100) if ok and item.total else None,
             "usable": ok,
         })
