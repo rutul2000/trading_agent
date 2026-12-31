@@ -187,7 +187,7 @@ def analyze_option_chain(
         raise ValueError("as_of must be timezone-aware")
     received_at = snapshot.get("received_at")
     freshness = {"status": "unknown", "age_seconds": None, "max_age_seconds": max_age_seconds,
-                 "usable_for_current_market_decision": False}
+                 "usable_for_current_market_research": False}
     if received_at:
         try:
             received_time = datetime.fromisoformat(str(received_at).replace("Z", "+00:00"))
@@ -199,7 +199,7 @@ def analyze_option_chain(
         is_fresh = age_seconds <= max_age_seconds
         freshness = {"status": "fresh" if is_fresh else "stale", "age_seconds": round(age_seconds, 3),
                      "max_age_seconds": max_age_seconds,
-                     "usable_for_current_market_decision": bool(snapshot.get("verified")) and is_fresh
+                     "usable_for_current_market_research": bool(snapshot.get("verified")) and is_fresh
                          and snapshot.get("data_status") in {"live", "delayed"}}
     expiry = snapshot.get("expiry")
     time_years = time_to_expiry_years(expiry, reference_time)
@@ -251,6 +251,7 @@ def analyze_option_chain(
 
     return {
         **snapshot,
+        "warnings": source_warnings,
         "source_warnings": source_warnings,
         "freshness": freshness,
         "contracts": enriched,
