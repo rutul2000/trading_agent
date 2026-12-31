@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..strategy_engines.features import build_feature_snapshot
 from ..strategy_engines.evaluation import performance_metrics
+from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 
 from ..strategy_engines import (
     EquityEngine, FuturesEngine, MarketEngine, OptionsEngine,
@@ -21,6 +22,19 @@ class FeatureSnapshotRequest(BaseModel):
     timeframe: str = Field(min_length=1, max_length=20)
     candles: list[dict[str, Any]] = Field(min_length=1)
     max_age_seconds: int | None = Field(default=None, ge=0)
+
+
+class EquityMicrostructureRequest(BaseModel):
+    candles: list[dict[str, Any]] = Field(min_length=1)
+    timeframe_minutes: int = Field(ge=1, le=60)
+    opening_range_minutes: int = Field(default=15, ge=1, le=120)
+    session_open: str = "09:15"
+    session_close: str = "15:30"
+    previous_session_candles: list[dict[str, Any]] | None = None
+    previous_session_complete: bool = False
+    volume_profile_bins: int = Field(default=24, ge=5, le=100)
+    value_area_fraction: float = Field(default=0.70, ge=0.5, le=0.9)
+    breakout_lookback: int = Field(default=20, ge=5, le=100)
 
 
 class PerformanceMetricsRequest(BaseModel):
@@ -97,6 +111,23 @@ def feature_snapshot(request: FeatureSnapshotRequest):
         "features": snapshot.features,
         "data_quality": snapshot.data_quality,
     }
+
+
+@router.post("/equity/microstructure")
+def equity_microstructure(request: EquityMicrostructureRequest):
+    """Run session-aware ORB/VWAP/levels/profile diagnostics on supplied candles."""
+    return analyze_equity_microstructure(
+        request.candles,
+        timeframe_minutes=request.timeframe_minutes,
+        opening_range_minutes=request.opening_range_minutes,
+        session_open=request.session_open,
+        session_close=request.session_close,
+        previous_session_candles=request.previous_session_candles,
+        previous_session_complete=request.previous_session_complete,
+        volume_profile_bins=request.volume_profile_bins,
+        value_area_fraction=request.value_area_fraction,
+        breakout_lookback=request.breakout_lookback,
+    )
 
 
 @router.post("/performance-metrics")
