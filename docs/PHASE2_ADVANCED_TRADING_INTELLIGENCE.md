@@ -24,6 +24,10 @@ Extend the PR #22 research foundation into six integrated, independently testabl
 - PCR, OI changes, max pain, ATM IV, skew and term structure, expiry proximity and liquidity diagnostics.
 - Do not classify buildup from OI change alone; require comparable option-price change.
 - No contract ranking when chain provenance or required inputs are invalid.
+- Append-only local option-chain snapshot persistence, with exact-contract comparisons against the prior verified snapshot.
+- OI and option-price percentage changes are calculated only for matching instrument key, underlying, expiry, provider and source, within a configurable maximum time gap. First snapshots remain baselines.
+- Contract price/OI classifications are diagnostics for the option contract itself; they must not be presented as proof of directional positioning in the underlying.
+- Snapshot collection is explicit via `POST /api/kite-cli/options/snapshots/collect`; latest persisted diagnostics are available via `GET /api/kite-cli/options/snapshots/latest`.
 
 ### 2. Futures intelligence
 - Verified futures contract master and expiry/lot-size identity.
