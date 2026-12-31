@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..strategy_engines.features import build_feature_snapshot
@@ -116,18 +116,21 @@ def feature_snapshot(request: FeatureSnapshotRequest):
 @router.post("/equity/microstructure")
 def equity_microstructure(request: EquityMicrostructureRequest):
     """Run session-aware ORB/VWAP/levels/profile diagnostics on supplied candles."""
-    return analyze_equity_microstructure(
-        request.candles,
-        timeframe_minutes=request.timeframe_minutes,
-        opening_range_minutes=request.opening_range_minutes,
-        session_open=request.session_open,
-        session_close=request.session_close,
-        previous_session_candles=request.previous_session_candles,
-        previous_session_complete=request.previous_session_complete,
-        volume_profile_bins=request.volume_profile_bins,
-        value_area_fraction=request.value_area_fraction,
-        breakout_lookback=request.breakout_lookback,
-    )
+    try:
+        return analyze_equity_microstructure(
+            request.candles,
+            timeframe_minutes=request.timeframe_minutes,
+            opening_range_minutes=request.opening_range_minutes,
+            session_open=request.session_open,
+            session_close=request.session_close,
+            previous_session_candles=request.previous_session_candles,
+            previous_session_complete=request.previous_session_complete,
+            volume_profile_bins=request.volume_profile_bins,
+            value_area_fraction=request.value_area_fraction,
+            breakout_lookback=request.breakout_lookback,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/performance-metrics")
