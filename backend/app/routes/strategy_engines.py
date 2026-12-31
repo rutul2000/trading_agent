@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from ..strategy_engines.features import build_feature_snapshot
 from ..strategy_engines.evaluation import performance_metrics
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
+from ..strategy_engines.unified_equity import analyze_unified_equity
 
 from ..strategy_engines import (
     EquityEngine, FuturesEngine, MarketEngine, OptionsEngine,
@@ -139,3 +140,25 @@ def calculate_performance(request: PerformanceMetricsRequest):
     return performance_metrics(
         request.trade_returns_pct, request.period_returns_pct
     )
+
+
+
+class UnifiedEquityRequest(BaseModel):
+    features: dict[str, Any]
+    microstructure: dict[str, Any] | None = None
+    timeframe_alignment: dict[str, Any] | None = None
+    market_context: dict[str, Any] | None = None
+
+
+@router.post("/equity/unified")
+def unified_equity(request: UnifiedEquityRequest):
+    """Combine independently computed equity, MTF, microstructure and market evidence."""
+    try:
+        return analyze_unified_equity(
+            features=request.features,
+            microstructure=request.microstructure,
+            timeframe_alignment=request.timeframe_alignment,
+            market_context=request.market_context,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
