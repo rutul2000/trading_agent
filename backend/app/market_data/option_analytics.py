@@ -201,6 +201,7 @@ def analyze_option_chain(
                      "max_age_seconds": max_age_seconds,
                      "usable_for_current_market_decision": bool(snapshot.get("verified")) and is_fresh
                          and snapshot.get("data_status") in {"live", "delayed"}}
+    expiry = snapshot.get("expiry")
     time_years = time_to_expiry_years(expiry, reference_time)
     spot = _finite(snapshot.get("spot"), "spot")
     if spot <= 0:
