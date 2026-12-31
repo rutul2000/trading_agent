@@ -27,8 +27,7 @@ def payload():
 
 
 def test_market_intelligence_endpoint_returns_read_only_diagnostics():
-    with TestClient(app) as client:
-        response = client.post("/api/market-intelligence/analyze", json=payload())
+    response = TestClient(app).post("/api/market-intelligence/analyze", json=payload())
     assert response.status_code == 200
     body = response.json()
     assert body["regime"] in {"bullish", "bearish", "neutral"}
@@ -40,8 +39,7 @@ def test_market_intelligence_endpoint_returns_read_only_diagnostics():
 def test_market_intelligence_endpoint_rejects_missing_nifty():
     data = payload()
     data["indices"] = [data["indices"][1]]
-    with TestClient(app) as client:
-        response = client.post("/api/market-intelligence/analyze", json=data)
+    response = TestClient(app).post("/api/market-intelligence/analyze", json=data)
     assert response.status_code == 422
 
 
