@@ -30,7 +30,7 @@ def test_orb_vwap_profile_and_previous_session_levels_are_returned():
         "time": (prior_start + timedelta(minutes=5 * i)).isoformat(),
         "open": 98, "high": 100 + i * 0.2, "low": 97, "close": 99,
         "volume": 900,
-    } for i in range(3)]
+    } for i in range(75)]
 
     result = analyze_equity_microstructure(
         rows, timeframe_minutes=5, opening_range_minutes=15,
@@ -56,6 +56,16 @@ def test_orb_is_unavailable_until_all_opening_range_bars_are_complete():
     )
     assert result["opening_range"]["status"] == "unavailable"
     assert result["signal"]["action"] == "HOLD"
+
+
+def test_vwap_is_not_mislabeled_when_input_starts_mid_session():
+    rows = [candle(i + 2) for i in range(4)]
+    result = analyze_equity_microstructure(
+        rows, timeframe_minutes=5, opening_range_minutes=15,
+        breakout_lookback=5,
+    )
+    assert result["session_vwap"] is None
+    assert any("Session VWAP unavailable" in item for item in result["signal"]["risks"])
 
 
 def test_previous_session_levels_require_explicit_completeness_assertion():
