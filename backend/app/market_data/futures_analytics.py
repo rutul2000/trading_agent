@@ -19,18 +19,18 @@ def analyze_futures_curve(spot: MarketIndexObservation, contracts: list[FuturesC
         raise ValueError("duplicate futures expiry supplied")
     if any(c.underlying != spot.symbol for c in contracts):
         raise ValueError("spot and futures underlying must match")
-    observations = [spot.provenance, *(c.provenance for c in contracts)]
-    if len({(p.provider, p.source) for p in observations}) != 1:
-        raise ValueError("spot and futures observations must share provider and source")
-    skew = (max(p.observed_at for p in observations) - min(p.observed_at for p in observations)).total_seconds()
-    if skew > max_timestamp_skew_seconds:
-        raise ValueError("spot and futures timestamps exceed allowed skew")
     def fresh(p):
         return p.verified and p.data_status in {"live", "delayed"} and p.is_fresh(max_age_seconds, reference)
     spot_ok = fresh(spot.provenance)
     rows = []
+    max_skew_seen = 0.0
     for c in sorted(contracts, key=lambda item: item.expiry):
-        ok = spot_ok and fresh(c.provenance)
+        contract_fresh = fresh(c.provenance)
+        same_source = (c.provenance.provider, c.provenance.source) == (spot.provenance.provider, spot.provenance.source)
+        contract_skew = abs((c.provenance.observed_at - spot.provenance.observed_at).total_seconds())
+        max_skew_seen = max(max_skew_seen, contract_skew)
+        aligned = contract_skew <= max_timestamp_skew_seconds
+        ok = spot_ok and contract_fresh and same_source and aligned
         days = (c.expiry - reference.date()).days
         basis = c.last_price - spot.last_value if ok else None
         basis_pct = basis / spot.last_value * 100 if basis is not None else None
@@ -46,7 +46,12 @@ def analyze_futures_curve(spot: MarketIndexObservation, contracts: list[FuturesC
             "volume": c.volume if ok else None, "basis": basis, "basis_pct": basis_pct,
             "annualized_basis_pct": annualized, "price_change_pct": price_pct, "oi_change_pct": oi_pct,
             "buildup_classification": classify_futures_buildup(price_pct, oi_pct, min_abs_change_pct=min_abs_change_pct) if ok else "unclassified",
-            "usable": ok, "unavailable_reason": None if ok else "spot or contract provenance is unverified or stale",
+            "usable": ok, "unavailable_reason": None if ok else (
+                "spot is unverified or stale" if not spot_ok else
+                "contract is unverified or stale" if not contract_fresh else
+                "spot and futures provider/source differ" if not same_source else
+                "spot and futures timestamps exceed allowed skew"
+            ),
         })
     usable = [r for r in rows if r["usable"]]
     spread = share = None
@@ -57,7 +62,7 @@ def analyze_futures_curve(spot: MarketIndexObservation, contracts: list[FuturesC
         share = far["oi_underlying_units"] / total * 100 if total else None
     return {
         "underlying": spot.symbol, "spot": spot.last_value if spot_ok else None,
-        "spot_usable": spot_ok, "timestamp_skew_seconds": skew, "contracts": rows,
+        "spot_usable": spot_ok, "timestamp_skew_seconds": max_skew_seen, "contracts": rows,
         "near_far_calendar_spread": spread, "far_expiry_oi_share_pct": share,
         "rollover_interpretation": "Far-expiry share of OI across the two nearest usable expiries; not confirmed rollover flow.",
         "paper_trading": True, "live_execution_enabled": False,
