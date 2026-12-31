@@ -171,6 +171,7 @@ def calculate_greeks(
 def analyze_option_chain(
     snapshot: dict[str, Any], *, risk_free_rate: float = 0.06,
     dividend_yield: float = 0.0, as_of: datetime | None = None,
+    max_age_seconds: int = 120,
 ) -> dict[str, Any]:
     """Add separately sourced bid/ask/midpoint/LTP model analytics to a stored chain."""
     rate = _finite(risk_free_rate, "risk_free_rate")
@@ -179,8 +180,28 @@ def analyze_option_chain(
         raise ValueError("risk_free_rate must be between -0.05 and 0.50")
     if not -0.05 <= dividend <= 0.50:
         raise ValueError("dividend_yield must be between -0.05 and 0.50")
-    expiry = snapshot.get("expiry")
-    time_years = time_to_expiry_years(expiry, as_of)
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or not 1 <= max_age_seconds <= 3600:
+        raise ValueError("max_age_seconds must be between 1 and 3600")
+    reference_time = as_of or datetime.now(IST)
+    if reference_time.tzinfo is None or reference_time.utcoffset() is None:
+        raise ValueError("as_of must be timezone-aware")
+    received_at = snapshot.get("received_at")
+    freshness = {"status": "unknown", "age_seconds": None, "max_age_seconds": max_age_seconds,
+                 "usable_for_current_market_decision": False}
+    if received_at:
+        try:
+            received_time = datetime.fromisoformat(str(received_at).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("snapshot received_at must be a valid ISO-8601 timestamp") from exc
+        if received_time.tzinfo is None or received_time.utcoffset() is None:
+            raise ValueError("snapshot received_at must be timezone-aware")
+        age_seconds = max(0.0, (reference_time - received_time).total_seconds())
+        is_fresh = age_seconds <= max_age_seconds
+        freshness = {"status": "fresh" if is_fresh else "stale", "age_seconds": round(age_seconds, 3),
+                     "max_age_seconds": max_age_seconds,
+                     "usable_for_current_market_decision": bool(snapshot.get("verified")) and is_fresh
+                         and snapshot.get("data_status") in {"live", "delayed"}}
+    time_years = time_to_expiry_years(expiry, reference_time)
     spot = _finite(snapshot.get("spot"), "spot")
     if spot <= 0:
         raise ValueError("spot must be positive")
@@ -216,8 +237,21 @@ def analyze_option_chain(
                 warnings.append("ltp_outside_current_bid_ask; LTP analytics may reflect an older trade")
         enriched.append({**contract, "model_analytics": analytics, "analytics_warnings": warnings})
 
+    source_warnings = list(snapshot.get("warnings") or [])
+    source_warnings = [
+        "Provider snapshot does not supply lot size, IV or Greeks; IV/Greeks below are model-derived, while OI changes are calculated from comparable persisted snapshots."
+        if "Lot size, IV, Greeks, and OI change are not supplied" in warning else warning
+        for warning in source_warnings
+    ]
+    if freshness["status"] == "stale":
+        source_warnings.append("Persisted option-chain snapshot is stale; refresh it before using analytics for current-market research.")
+    elif freshness["status"] == "unknown":
+        source_warnings.append("Snapshot receipt timestamp is unavailable; freshness cannot be established.")
+
     return {
         **snapshot,
+        "source_warnings": source_warnings,
+        "freshness": freshness,
         "contracts": enriched,
         "analytics_model": MODEL,
         "analytics_assumptions": {
