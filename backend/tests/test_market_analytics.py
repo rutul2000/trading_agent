@@ -55,9 +55,9 @@ def test_unverified_or_stale_observations_are_not_used():
     indices, breadth, vix, sectors = sample_inputs()
     stale_indices = [indices[0].model_copy(update={"provenance": provenance("NSE:NIFTY", age_seconds=900)})]
     result = analyze_market_regime(stale_indices, breadth, vix, sectors, now=NOW, max_age_seconds=120)
-    assert result["regime"] != "bullish"
+    assert result["regime"] == "unavailable"  # NIFTY is the required benchmark
     assert result["indices"][0]["usable"] is False
-    assert result["regime_score"] is not None  # remaining verified breadth/VIX context is retained
+    assert result["regime_score"] is None
 
 
 def test_missing_components_are_not_silently_treated_as_zero():
