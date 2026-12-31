@@ -319,7 +319,6 @@ async def cli_tick_stream(websocket: WebSocket, symbol: str = "NSE:RELIANCE"):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             shell=False,
-            bufsize=1,
         )
         async def drain_stderr():
             if proc and proc.stderr:
