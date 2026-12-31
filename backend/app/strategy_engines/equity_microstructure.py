@@ -214,7 +214,7 @@ def analyze_equity_microstructure(
 
     total_volume = sum(row["volume"] for row in current)
     vwap = None
-    if total_volume > 0:
+    if total_volume > 0 and current[0]["time"] == session_start:
         vwap = sum(
             ((row["high"] + row["low"] + row["close"]) / 3.0) * row["volume"]
             for row in current
@@ -231,6 +231,14 @@ def analyze_equity_microstructure(
         if len(previous_dates) != 1 or max(previous_dates) >= session_date:
             raise ValueError("previous-session candles must belong to one earlier exchange-local date")
         if previous_session_complete:
+            prior_date = previous[0]["time"].date()
+            prior_open = datetime.combine(prior_date, start_clock, tzinfo=IST)
+            prior_close = datetime.combine(prior_date, close_clock, tzinfo=IST)
+            if (previous[0]["time"] != prior_open
+                    or previous[-1]["time"] + bar_delta != prior_close
+                    or any((right["time"] - left["time"]) != bar_delta
+                           for left, right in zip(previous, previous[1:]))):
+                raise ValueError("previous_session_complete requires contiguous candles covering the full configured session")
             prior_high = max(row["high"] for row in previous)
             prior_low = min(row["low"] for row in previous)
             previous_levels = {
@@ -283,7 +291,7 @@ def analyze_equity_microstructure(
         else:
             evidence.append("Price is at session VWAP.")
     else:
-        risks.append("Session VWAP unavailable because session volume is zero.")
+        risks.append("Session VWAP unavailable: provide candles from the configured session open with positive cumulative volume.")
 
     if previous_levels["status"] == "available":
         available_features += 1
@@ -365,6 +373,7 @@ def analyze_equity_microstructure(
             "volume_profile_method": "candle_typical_price_bin_proxy",
             "warnings": [
                 "All supplied candles are assumed complete; the caller must exclude an in-progress candle.",
+                "Session VWAP is emitted only when the supplied series starts at the configured session open.",
                 "Session calendar and holidays are not inferred; session boundaries are caller-configurable.",
                 "Previous-session levels are used only when previous_session_complete is explicitly true.",
             ],
