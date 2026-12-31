@@ -1,4 +1,4 @@
-### Options model-derived IV and Greeks (implementation in progress)
+### Options model-derived IV and Greeks
 
 - `GET /api/kite-cli/options/analytics/latest` enriches the latest persisted chain with separately calculated bid-, ask-, midpoint- and LTP-derived implied volatility and Greeks.
 - Model: European Black-Scholes-Merton with continuously compounded annual risk-free rate and dividend yield. Defaults are explicit assumptions (6% and 0% respectively) and are overridable per request; they are not represented as verified market rates.
