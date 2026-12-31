@@ -148,6 +148,22 @@ async def quote(symbols: str = Query("NSE:RELIANCE", min_length=3, max_length=12
     }
 
 
+@router.get("/options/chain")
+async def options_chain(
+    underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
+    strikes: int = Query(10, ge=0, le=25),
+):
+    """Fetch and normalize a read-only Kite option-chain snapshot."""
+    normalized = underlying.strip().upper()
+    payload = await _run_json("options", "chain", normalized, "--strikes", str(strikes), timeout=30)
+    from ..market_data.kite_options import normalize_kite_option_chain
+    try:
+        return normalize_kite_option_chain(payload)
+    except (TypeError, ValueError, KeyError) as exc:
+        logger.warning("Kite option-chain payload rejected: %s", exc)
+        raise HTTPException(502, "Kite CLI returned an incomplete or invalid option-chain payload.")
+
+
 @router.get("/history")
 async def history(
     symbol: str = Query(..., min_length=3, max_length=48),
