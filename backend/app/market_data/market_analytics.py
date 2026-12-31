@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import BreadthObservation, DataProvenance
 
@@ -47,12 +47,6 @@ def _usable(provenance: DataProvenance, *, now: datetime, max_age_seconds: float
     )
 
 
-def _direction(value: float | None) -> int:
-    if value is None:
-        return 0
-    return 1 if value > 0 else -1 if value < 0 else 0
-
-
 def analyze_market_regime(
     indices: list[IndexSnapshot],
     breadth: list[BreadthObservation],
@@ -84,7 +78,7 @@ def analyze_market_regime(
 
     nifty = next(item for item in indices if item.symbol.upper() == "NIFTY")
     nifty_ok = _usable(nifty.provenance, now=reference, max_age_seconds=max_age_seconds)
-    vix_ok = _usable(india_vix.provenance, now=reference, max_age_seconds=max_age_seconds)
+    vix_fresh = _usable(india_vix.provenance, now=reference, max_age_seconds=max_age_seconds)
     base_time = nifty.provenance.observed_at
     skew = lambda p: abs((p.observed_at - base_time).total_seconds())
     components: dict[str, float | None] = {}
@@ -118,9 +112,10 @@ def analyze_market_regime(
     breadth_score = max(-1.0, min(1.0, (breadth_pct - 50.0) / 25.0)) if breadth_pct is not None else None
     add_component("market_breadth", breadth_score, 0.25)
 
+    vix_ok = vix_fresh and skew(india_vix.provenance) <= max_timestamp_skew_seconds
     vix_score = None
     vix_zone = "unavailable"
-    if vix_ok and skew(india_vix.provenance) <= max_timestamp_skew_seconds:
+    if vix_ok:
         # Transparent heuristic bands, not a forecast or exchange-defined classification.
         vix_zone = "lower" if india_vix.value < 13 else "moderate" if india_vix.value < 18 else "elevated" if india_vix.value < 25 else "high"
         vix_score = 0.25 if india_vix.value < 13 else 0.10 if india_vix.value < 18 else -0.15 if india_vix.value < 25 else -0.30
