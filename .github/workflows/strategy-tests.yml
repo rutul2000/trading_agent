@@ -4,10 +4,6 @@ on:
   pull_request:
     paths:
       - "backend/app/strategy_engines/**"
-      - "backend/app/market_data/**"
-      - "backend/app/routes/market_intelligence.py"
-      - "backend/tests/test_market_analytics.py"
-      - "backend/tests/test_market_intelligence_route.py"
       - "backend/app/routes/quantitative.py"
       - "backend/app/routes/strategy_engines.py"
       - "backend/app/routes/kite_cli.py"
@@ -37,6 +33,10 @@ on:
     branches: [main]
     paths:
       - "backend/app/strategy_engines/**"
+      - "backend/app/market_data/**"
+      - "backend/app/routes/market_intelligence.py"
+      - "backend/tests/test_market_analytics.py"
+      - "backend/tests/test_market_intelligence_route.py"
       - "backend/app/routes/quantitative.py"
       - "backend/app/routes/strategy_engines.py"
       - "backend/app/market_universe.py"
