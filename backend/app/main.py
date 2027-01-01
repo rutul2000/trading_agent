@@ -39,6 +39,7 @@ from .routes.strategy_engines import router as strategy_engines_router
 from .routes.quantitative import router as quantitative_router
 from .routes.futures_intelligence import router as futures_intelligence_router
 from .routes.market_intelligence import router as market_intelligence_router
+from .routes.options_contracts import router as options_contracts_router
 from .strategy_engines.candle_quality import validate_candle_ohlcv
 
 
@@ -81,6 +82,7 @@ app.include_router(strategy_engines_router)
 app.include_router(quantitative_router)
 app.include_router(futures_intelligence_router)
 app.include_router(market_intelligence_router)
+app.include_router(options_contracts_router)
 
 app.add_middleware(
     CORSMiddleware,
