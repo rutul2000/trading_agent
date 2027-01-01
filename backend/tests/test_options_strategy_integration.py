@@ -89,3 +89,39 @@ def test_iv_rank_and_contract_candidates_remain_unavailable_without_sources():
 def test_builder_requires_timezone_aware_clock():
     with pytest.raises(ValueError, match="timezone-aware"):
         build_options_engine_input(_snapshot(), now=datetime(2027, 1, 1, 6, 0))
+
+
+def test_latest_options_strategy_route_returns_directional_context_only(monkeypatch):
+    from app.market_data import option_snapshots
+    from app.routes.kite_cli import latest_options_strategy
+
+    snapshot = _snapshot(age_seconds=0)
+    snapshot["received_at"] = datetime.now(timezone.utc).isoformat()
+    monkeypatch.setattr(
+        option_snapshots, "latest_option_chain_with_oi_changes",
+        lambda underlying, expiry, max_gap_seconds: snapshot,
+    )
+
+    result = latest_options_strategy("NIFTY", None, 900, 120)
+
+    assert result["status"] == "directional_context_only"
+    assert result["contract_recommendations_enabled"] is False
+    assert result["engine"]["metrics"]["contract_candidates"] == []
+    assert result["paper_trading"] is True
+    assert result["live_execution_enabled"] is False
+
+
+def test_latest_options_strategy_route_blocks_stale_snapshot(monkeypatch):
+    from app.market_data import option_snapshots
+    from app.routes.kite_cli import latest_options_strategy
+
+    snapshot = _snapshot(age_seconds=300)
+    monkeypatch.setattr(
+        option_snapshots, "latest_option_chain_with_oi_changes",
+        lambda underlying, expiry, max_gap_seconds: snapshot,
+    )
+
+    result = latest_options_strategy("NIFTY", None, 900, 120)
+
+    assert result["status"] == "unusable_snapshot"
+    assert result["engine"] is None
