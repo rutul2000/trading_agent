@@ -216,7 +216,7 @@ def portfolio_risk_metrics(
         if not isinstance(positions, list):
             raise ValueError("positions must be a list")
         abs_values = []
-        weights = []
+        symbol_values: dict[str, float] = {}
         for position in positions:
             if not isinstance(position, dict):
                 raise ValueError("each position must be an object")
@@ -224,12 +224,14 @@ def portfolio_risk_metrics(
             if not isinstance(symbol, str) or not symbol.strip():
                 raise ValueError("each position requires a non-empty symbol")
             value = _number(position.get("market_value"), "position market_value")
-            abs_values.append(abs(value))
-            weights.append(abs(value) / equity)
+            absolute_value = abs(value)
+            abs_values.append(absolute_value)
+            symbol_values[symbol.strip().upper()] = symbol_values.get(symbol.strip().upper(), 0.0) + absolute_value
         if gross + 1e-9 < sum(abs_values):
             raise ValueError("gross_exposure cannot be below the sum of absolute position market values")
         if abs(net) > gross + 1e-9:
             raise ValueError("absolute net_exposure cannot exceed gross_exposure")
+        weights = [value / equity for value in symbol_values.values()]
         hhi = sum(weight * weight for weight in weights)
         max_weights.append(max(weights, default=0.0))
         hhis.append(hhi)
@@ -271,6 +273,7 @@ def portfolio_risk_metrics(
         },
         "limitations": [
             "Snapshot exposures and position market values are caller-supplied; holdings and cash are not reconciled.",
+            "External cash flows between snapshots distort equity-curve returns unless upstream equity is flow-adjusted.",
             "Concentration uses absolute position market value divided by portfolio equity; weights may exceed 100% under leverage.",
             "Turnover-to-equity is cumulative supplied turnover divided by average snapshot equity.",
             "Annualization assumes equally spaced snapshots and the caller-supplied periods_per_year.",
