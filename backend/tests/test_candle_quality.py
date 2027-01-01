@@ -131,3 +131,15 @@ def test_single_candle_validator_rejects_known_reliance_anomaly_and_other_bad_ro
     for row in malformed:
         with pytest.raises(ValueError, match="OHLCV integrity"):
             validate_candle_ohlcv(row)
+
+def test_gap_details_are_capped_without_truncating_aggregate_counts():
+    start = epoch(9, 15)
+    rows = [candle(start + index * 600) for index in range(28)]
+    result = analyze_candle_quality(
+        rows, "5minute", requested_limit=len(rows), max_age_hours=24,
+        now_epoch=rows[-1]["time"] + 60,
+    )
+    assert result["intraday_gap_count"] == 27
+    assert result["estimated_missing_intraday_candles"] == 27
+    assert len(result["intraday_gaps"]) == 25
+    assert result["intraday_gap_details_truncated"] is True
