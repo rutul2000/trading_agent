@@ -99,8 +99,8 @@ def test_history_excludes_future_and_unverified_or_incomparable_snapshots(iv_db)
     _store(stamp + timedelta(minutes=18), 0.22, verified=False)
     _store(stamp + timedelta(minutes=18), 0.22, provider="other_provider")
     _store(stamp + timedelta(minutes=18), 0.22, source="other_source")
-    _store(stamp + timedelta(minutes=22), 0.23)  # future relative to current
     current = _current(stamp + timedelta(minutes=20), 0.25)
+    _store(stamp + timedelta(minutes=22), 0.23)  # future relative to current
 
     result = historical_iv.historical_atm_iv_context(current)
 
