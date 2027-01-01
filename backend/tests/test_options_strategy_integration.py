@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -6,7 +6,7 @@ from app.market_data.options_strategy import build_options_engine_input
 
 
 def _snapshot(*, age_seconds=30, verified=True, data_status="live"):
-    received = datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc)
+    received = datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc) - timedelta(seconds=age_seconds)
     contracts = []
     rows = [
         ("CE", 100, 200, 10.0, 9.0, 11.0, 20),
@@ -39,12 +39,12 @@ def _snapshot(*, age_seconds=30, verified=True, data_status="live"):
 
 
 def test_options_engine_input_derives_window_pcr_spread_and_full_oi_changes():
-    now = datetime(2027, 1, 1, 6, 0, 30, tzinfo=timezone.utc)
+    now = datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc)
     result = build_options_engine_input(_snapshot(), now=now)
 
     assert result["chain_fresh"] is True
     assert result["pcr_oi"] == pytest.approx(1.0)
-    assert result["pcr_volume"] == pytest.approx(1.25)
+    assert result["pcr_volume"] == pytest.approx(500 / 300)
     assert result["call_oi_change_pct"] == pytest.approx(30 / 270 * 100)
     assert result["put_oi_change_pct"] == pytest.approx(40 / 460 * 100)
     assert result["median_spread_pct"] is not None
