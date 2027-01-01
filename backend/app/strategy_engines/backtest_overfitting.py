@@ -95,6 +95,8 @@ def evaluate_probability_of_backtest_overfitting(
     partition_count = len(list(combinations(range(1, slices), slices // 2 - 1)))
     if partition_count > max_partitions:
         raise ValueError("CSCV partition count exceeds max_partitions")
+    if len(strategy_names) * len(observations) * partition_count > 20_000_000:
+        raise ValueError("CSCV workload exceeds the 20000000 strategy-period-partition limit")
 
     reports = []
     below_median = 0
