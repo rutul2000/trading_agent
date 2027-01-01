@@ -187,10 +187,10 @@ def validate_historical_option_expiries(
                           c.ltp, c.bid, c.ask
                    FROM option_contract_snapshots c
                    JOIN option_chain_snapshots s ON s.id=c.snapshot_id
-                   WHERE s.underlying=? AND s.expiry=? AND s.verified=1
-                     AND s.data_status IN ('live','delayed')
+                   WHERE s.underlying=? AND s.expiry=? AND s.provider=? AND s.source=?
+                     AND s.verified=1 AND s.data_status IN ('live','delayed')
                    ORDER BY s.received_at ASC, s.id ASC""",
-                (normalized, expiry_date),
+                (normalized, expiry_date, expiry_header["provider"], expiry_header["source"]),
             ).fetchall()
             contracts_by_snapshot: dict[int, list[dict[str, Any]]] = defaultdict(list)
             contracts_by_snapshot_and_key: dict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
