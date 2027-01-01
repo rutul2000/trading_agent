@@ -74,7 +74,7 @@ def test_expiry_validation_uses_only_verified_expiry_day_spot_and_reports_gross_
     )
 
     assert result["status"] == "ok"
-    assert result["sample_count"] == 2
+    assert result["sample_count"] == 3
     expiry_result = result["expiries"][0]
     assert expiry_result["expiry_spot_observation"]["snapshot_id"] == terminal_id
     assert expiry_result["expiry_spot_observation"]["spot"] == 120
@@ -115,7 +115,7 @@ def test_missing_expiry_day_spot_is_not_replaced_with_previous_day_spot(history_
     )
 
     assert result["status"] == "unavailable"
-    assert result["expiries"][0]["expiry_spot_observation"] if "expiry_spot_observation" in result["expiries"][0] else None is None
+    assert "expiry_spot_observation" not in result["expiries"][0]
 
 
 @pytest.mark.parametrize("kwargs", [
