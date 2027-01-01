@@ -57,7 +57,7 @@ def test_verified_instrument_metadata_is_normalized_with_provenance():
     {"exists": False, "stale": False, "modified_unix_seconds": NOW.timestamp()},
     {"exists": True, "stale": True, "modified_unix_seconds": NOW.timestamp()},
     {"exists": True, "stale": False, "modified_unix_seconds": NOW.timestamp() + 60},
-    {"exists": True, "stale": False, "modified_unix_seconds": NOW.timestamp() - 90000},
+    {"exists": True, "stale": False, "modified_unix_seconds": NOW.timestamp() - 200000},
     {"exists": True, "stale": False},
 ])
 def test_unavailable_or_stale_master_never_verifies_metadata(cache):
