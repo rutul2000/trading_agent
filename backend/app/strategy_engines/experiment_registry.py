@@ -10,7 +10,7 @@ import json
 import uuid
 from typing import Any
 
-from .db import get_connection, now_ts
+from ..db import get_connection, now_ts
 
 _ALLOWED_STATUSES = {"registered", "running", "completed", "rejected", "discarded", "selected"}
 _ALLOWED_DIAGNOSTICS = {
