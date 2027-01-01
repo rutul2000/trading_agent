@@ -1,6 +1,7 @@
 """Control endpoints and read-only health diagnostics for Kite CLI ingestion."""
 from __future__ import annotations
 
+import re
 import time
 
 from fastapi import APIRouter, HTTPException, Query
@@ -41,7 +42,7 @@ def ingestion_health(
     }
     if not normalized or len(normalized) > 20:
         raise HTTPException(400, "Supply between 1 and 20 unique symbols.")
-    if any(len(item) > 40 or ":" in item and not item.split(":", 1)[0] in {"NSE", "BSE"} for item in normalized):
+    if any(not re.fullmatch(r"(?:NSE:|BSE:)?[A-Z0-9&_-]{1,40}", item) for item in normalized):
         raise HTTPException(400, "Symbols must be valid equity names, optionally exchange-qualified.")
     if timeframe not in allowed_timeframes:
         raise HTTPException(400, "Unsupported timeframe.")
