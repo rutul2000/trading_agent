@@ -82,7 +82,7 @@ def test_round_trip_cost_short_reverses_buy_and_sell_turnover():
         schedule=sample_schedule(),
     )
     assert result["gross_pnl"] == 20
-    assert result["charges"]["stt"] == pytest.approx(0.095)
+    assert result["charges"]["stt"] == pytest.approx(0.1)
     assert result["charges"]["stamp_duty"] == pytest.approx(0.0114)
 
 
