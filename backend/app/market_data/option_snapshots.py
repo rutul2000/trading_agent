@@ -236,3 +236,28 @@ def latest_option_chain_with_oi_changes(
         "paper_trading": True,
         "live_execution_enabled": False,
     }
+
+
+def list_stored_option_expiries(underlying: str, *, limit: int = 12) -> list[str]:
+    """List distinct expiries with verified live/delayed stored observations."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 24:
+        raise ValueError("limit must be between 1 and 24")
+    normalized = underlying.strip().upper()
+    if not normalized:
+        raise ValueError("underlying is required")
+    from zoneinfo import ZoneInfo
+
+    today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    with get_connection() as con:
+        _ensure_schema(con)
+        rows = con.execute(
+            """SELECT expiry, MAX(received_at) AS latest_received
+               FROM option_chain_snapshots
+               WHERE underlying=? AND expiry>=? AND verified=1
+                 AND data_status IN ('live', 'delayed')
+               GROUP BY expiry
+               ORDER BY expiry ASC
+               LIMIT ?""",
+            (normalized, today_ist, limit),
+        ).fetchall()
+    return [str(row["expiry"]) for row in rows]
