@@ -155,6 +155,7 @@ def _volume_profile(
         "value_area_low": round(low + min(selected) * width, 4),
         "value_area_high": round(low + (max(selected) + 1) * width, 4),
         "total_volume": round(total_volume, 4),
+        "bin_volumes": [round(value, 6) for value in volumes],
         "warning": "Approximation: each candle volume is uniformly distributed over its high-low range; not true exchange volume-at-price.",
     }
 
