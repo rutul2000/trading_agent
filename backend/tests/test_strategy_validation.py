@@ -114,10 +114,10 @@ from app.strategy_engines.execution_simulation import simulate_next_bar_fills
 
 
 @pytest.mark.parametrize(("product", "stt_buy", "stt_sell", "stamp", "exchange"), [
-    ("equity_delivery", 0.001, 0.001, 0.00015, 0.000030699),
-    ("equity_intraday", 0.0, 0.00025, 0.00003, 0.000030699),
-    ("equity_futures", 0.0, 0.0005, 0.00002, 0.000018299),
-    ("equity_options", 0.0, 0.0015, 0.00003, 0.000355299),
+    ("equity_delivery", 0.001, 0.001, 0.00015, 0.0000307),
+    ("equity_intraday", 0.0, 0.00025, 0.00003, 0.0000307),
+    ("equity_futures", 0.0, 0.0005, 0.00002, 0.0000183),
+    ("equity_options", 0.0, 0.0015, 0.00003, 0.0003553),
 ])
 def test_nse_registry_resolves_product_specific_rates(product, stt_buy, stt_sell, stamp, exchange):
     result = get_nse_cost_schedule(product, as_of="2027-01-01")
@@ -188,3 +188,8 @@ def test_simulator_rejects_naive_or_nonchronological_bars():
             _bar("2026-01-01T09:15:00", 100, 101, 99, 100, 100),
         ], [{"order_id": "m", "submitted_at": "2026-01-01T09:14:00+05:30",
              "side": "BUY", "quantity": 1}])
+
+
+def test_nse_registry_refuses_dates_after_verification_horizon():
+    with pytest.raises(ValueError, match="not verified beyond"):
+        get_nse_cost_schedule("equity_delivery", as_of="2027-01-02")
