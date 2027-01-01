@@ -125,3 +125,45 @@ def test_latest_options_strategy_route_blocks_stale_snapshot(monkeypatch):
 
     assert result["status"] == "unusable_snapshot"
     assert result["engine"] is None
+
+
+
+def test_options_engine_input_includes_screened_per_unit_candidates_without_enabling_recommendations():
+    from app.market_data.option_analytics import black_scholes_price
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2027, 1, 1, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    t = 28 / 365
+    contracts = []
+    for side, suffix in (("CE", "C"), ("PE", "P")):
+        midpoint = black_scholes_price(25000, 25000, t, 0.06, 0.25, side)
+        contracts.append({
+            "instrument_key": f"NFO:NIFTY2702925000{suffix}",
+            "strike": 25000,
+            "option_type": side,
+            "oi": 100000,
+            "volume": 25000,
+            "ltp": midpoint,
+            "bid": midpoint * 0.995,
+            "ask": midpoint * 1.005,
+            "comparison": {"comparable": False},
+        })
+    snapshot = {
+        "snapshot_id": 123,
+        "underlying": "NIFTY",
+        "expiry": "2027-01-29",
+        "spot": 25000,
+        "provider": "zerodha_kite_cli",
+        "source": "kite_cli_options_chain",
+        "received_at": (now - timedelta(seconds=10)).isoformat(),
+        "verified": True,
+        "data_status": "live",
+        "contracts": contracts,
+    }
+
+    result = build_options_engine_input(snapshot, now=now)
+
+    assert len(result["contract_candidates"]) == 2
+    assert result["contract_screening"]["status"] == "ok"
+    assert {item["option_type"] for item in result["contract_candidates"]} == {"CE", "PE"}
+    assert result["live_execution_enabled"] is False
