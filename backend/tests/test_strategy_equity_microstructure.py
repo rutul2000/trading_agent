@@ -42,7 +42,8 @@ def test_orb_vwap_profile_and_previous_session_levels_are_returned():
     assert result["opening_range"]["breakout"] == "above"
     assert result["session_vwap"] is not None
     assert result["previous_session_levels"]["status"] == "available"
-    assert result["volume_profile"]["method"] == "candle_typical_price_bin_proxy"
+    assert result["opening_range"]["confirmation"] == "confirmed"
+    assert result["volume_profile"]["method"] == "candle_range_uniform_bin_proxy"
     assert result["signal"]["action"] == "BUY"
     assert result["paper_trading"] is True
     assert result["live_execution_enabled"] is False
@@ -134,3 +135,33 @@ def test_route_exposes_read_only_microstructure_analysis():
     result = equity_microstructure(request)
     assert result["signal"]["action"] == "HOLD"
     assert result["orders_placed"] is False
+
+
+
+def test_orb_breakout_is_pending_until_consecutive_closes_confirm():
+    rows = [candle(i, close=100.2 + i * 0.05) for i in range(3)]
+    rows.append(candle(3, open_=100.3, high=101.5, low=100.2, close=101.2))
+    result = analyze_equity_microstructure(
+        rows, timeframe_minutes=5, opening_range_minutes=15,
+        breakout_lookback=5, orb_confirmation_bars=2,
+    )
+    assert result["opening_range"]["breakout"] == "above"
+    assert result["opening_range"]["confirmation"] == "pending"
+    assert result["signal"]["action"] == "HOLD"
+    assert any("pending consecutive-close confirmation" in item for item in result["signal"]["risks"])
+
+
+def test_volume_profile_distributes_each_candle_volume_across_its_price_range():
+    rows = [
+        candle(0, low=99, high=101, close=100, volume=100),
+        candle(1, low=100, high=102, close=101, volume=200),
+        candle(2, low=99.5, high=101.5, close=100.5, volume=300),
+    ]
+    result = analyze_equity_microstructure(
+        rows, timeframe_minutes=5, opening_range_minutes=15,
+        breakout_lookback=5, volume_profile_bins=10,
+    )
+    profile = result["volume_profile"]
+    assert profile["method"] == "candle_range_uniform_bin_proxy"
+    assert sum(profile["bin_volumes"]) == pytest.approx(600)
+    assert sum(value > 0 for value in profile["bin_volumes"]) > 1
