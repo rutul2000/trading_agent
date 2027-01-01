@@ -113,12 +113,25 @@ def _volume_profile(
         return None
     width = (high - low) / bins
     volumes = [0.0] * bins
-    # OHLCV has no intrabar volume-at-price. Assign each candle's volume to
-    # the bin containing its typical price and label the result as a proxy.
+    # OHLCV has no intrabar volume-at-price. Distribute each candle's
+    # volume uniformly over the bins intersecting its high-low range. This
+    # uses more of the candle range than a single typical-price assignment,
+    # but remains an explicitly labelled approximation.
     for row in candles:
-        typical = (row["high"] + row["low"] + row["close"]) / 3.0
-        index = min(bins - 1, max(0, int((typical - low) / width)))
-        volumes[index] += row["volume"]
+        candle_low, candle_high = row["low"], row["high"]
+        span = candle_high - candle_low
+        if span <= 0:
+            index = min(bins - 1, max(0, int((candle_low - low) / width)))
+            volumes[index] += row["volume"]
+            continue
+        first = min(bins - 1, max(0, int((candle_low - low) / width)))
+        last = min(bins - 1, max(0, int((candle_high - low) / width)))
+        for index in range(first, last + 1):
+            bin_low = low + index * width
+            bin_high = low + (index + 1) * width
+            overlap = max(0.0, min(candle_high, bin_high) - max(candle_low, bin_low))
+            if overlap > 0:
+                volumes[index] += row["volume"] * overlap / span
     poc_index = max(range(bins), key=lambda index: volumes[index])
     target = total_volume * value_area_fraction
     selected = {poc_index}
@@ -136,13 +149,13 @@ def _volume_profile(
             accumulated += max(0.0, left_volume)
             left -= 1
     return {
-        "method": "candle_typical_price_bin_proxy",
+        "method": "candle_range_uniform_bin_proxy",
         "bins": bins,
         "poc": round(low + (poc_index + 0.5) * width, 4),
         "value_area_low": round(low + min(selected) * width, 4),
         "value_area_high": round(low + (max(selected) + 1) * width, 4),
         "total_volume": round(total_volume, 4),
-        "warning": "Approximation from candle typical prices; not true exchange volume-at-price.",
+        "warning": "Approximation: each candle volume is uniformly distributed over its high-low range; not true exchange volume-at-price.",
     }
 
 
@@ -158,6 +171,7 @@ def analyze_equity_microstructure(
     volume_profile_bins: int = 24,
     value_area_fraction: float = 0.70,
     breakout_lookback: int = 20,
+    orb_confirmation_bars: int = 2,
 ) -> dict[str, Any]:
     """Analyze one current NSE session plus an optional explicitly complete prior session."""
     if timeframe_minutes not in {1, 2, 3, 5, 10, 15, 30, 60}:
@@ -172,6 +186,8 @@ def analyze_equity_microstructure(
         raise ValueError("value_area_fraction must be between 0.5 and 0.9")
     if not 5 <= breakout_lookback <= 100:
         raise ValueError("breakout_lookback must be between 5 and 100")
+    if not 1 <= orb_confirmation_bars <= 5:
+        raise ValueError("orb_confirmation_bars must be between 1 and 5")
 
     start_clock = _parse_clock(session_open, "session_open")
     close_clock = _parse_clock(session_close, "session_close")
@@ -205,9 +221,20 @@ def analyze_equity_microstructure(
         orb_high = max(row["high"] for row in opening_rows)
         orb_low = min(row["low"] for row in opening_rows)
         breakout = "above" if price > orb_high else "below" if price < orb_low else "inside"
+        post_range = [row for row in current if row["time"] >= opening_end]
+        confirming = post_range[-orb_confirmation_bars:]
+        confirmed = (
+            len(confirming) == orb_confirmation_bars
+            and (all(row["close"] > orb_high for row in confirming) if breakout == "above"
+                 else all(row["close"] < orb_low for row in confirming) if breakout == "below"
+                 else False)
+        )
         orb = {
             "status": "available", "high": round(orb_high, 4),
             "low": round(orb_low, 4), "breakout": breakout,
+            "confirmation": "confirmed" if confirmed else "pending" if breakout != "inside" else "inside",
+            "confirmation_bars_required": orb_confirmation_bars,
+            "confirmation_bars_observed": len(confirming),
             "opening_range_minutes": opening_range_minutes,
             "bars": len(opening_rows),
         }
@@ -269,12 +296,14 @@ def analyze_equity_microstructure(
 
     if orb["status"] == "available":
         available_features += 1
-        if orb["breakout"] == "above":
+        if orb["breakout"] == "above" and orb["confirmation"] == "confirmed":
             score += 25
-            evidence.append("Opening-range breakout: close above opening-range high.")
-        elif orb["breakout"] == "below":
+            evidence.append(f"Confirmed opening-range breakout: {orb_confirmation_bars} consecutive closes above opening-range high.")
+        elif orb["breakout"] == "below" and orb["confirmation"] == "confirmed":
             score -= 25
-            evidence.append("Opening-range breakdown: close below opening-range low.")
+            evidence.append(f"Confirmed opening-range breakdown: {orb_confirmation_bars} consecutive closes below opening-range low.")
+        elif orb["breakout"] in {"above", "below"}:
+            risks.append("Opening-range break is pending consecutive-close confirmation; no directional ORB score applied.")
         else:
             evidence.append("Opening range has not been broken on a closing basis.")
     else:
@@ -341,7 +370,7 @@ def analyze_equity_microstructure(
     if profile is None:
         risks.append("Volume profile unavailable because usable session volume or price range is missing.")
     else:
-        evidence.append("Volume profile is a candle-typical-price proxy, not true volume-at-price.")
+        evidence.append("Volume profile uniformly allocates candle volume across its high-low range; it is not true volume-at-price.")
 
     return {
         "session_date": session_date.isoformat(),
@@ -370,10 +399,11 @@ def analyze_equity_microstructure(
             "current_session_candles": len(current),
             "previous_session_candles": len(previous),
             "previous_session_complete_asserted": bool(previous_session_complete),
-            "volume_profile_method": "candle_typical_price_bin_proxy",
+            "volume_profile_method": "candle_range_uniform_bin_proxy",
             "warnings": [
                 "All supplied candles are assumed complete; the caller must exclude an in-progress candle.",
                 "Session VWAP is emitted only when the supplied series starts at the configured session open.",
+                "ORB directional scoring requires the configured number of consecutive post-range closes.",
                 "Session calendar and holidays are not inferred; session boundaries are caller-configurable.",
                 "Previous-session levels are used only when previous_session_complete is explicitly true.",
             ],
