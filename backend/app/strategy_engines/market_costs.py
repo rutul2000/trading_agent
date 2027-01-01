@@ -35,7 +35,7 @@ _PRODUCTS: dict[str, dict[str, Any]] = {
         "basis": "cash turnover, both sides",
     },
     "equity_intraday": {
-        "exchange_transaction_rate": 0.000030699,
+        "exchange_transaction_rate": 0.0000307,
         "stt_buy_rate": 0.0,
         "stt_sell_rate": 0.00025,
         "stamp_buy_rate": 0.00003,
