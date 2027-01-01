@@ -101,7 +101,7 @@ def assemble_stored_unified_equity(
         )
         quality = analyze_candle_quality(
             candles, timeframe, requested_limit=limit,
-            max_age_hours=max(1.0, max_age_seconds / 3600.0),
+            max_age_hours=max(1e-9, max_age_seconds / 3600.0),
             now_epoch=now,
         )
 
