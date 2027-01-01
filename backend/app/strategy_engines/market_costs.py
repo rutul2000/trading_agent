@@ -25,9 +25,10 @@ NSE_COST_SOURCES = {
 # Registry availability starts 2026-04-01 because that is the latest effective
 # date among the included source schedules.
 _EFFECTIVE_FROM = date(2026, 4, 1)
+_VERIFIED_THROUGH = date(2027, 1, 1)
 _PRODUCTS: dict[str, dict[str, Any]] = {
     "equity_delivery": {
-        "exchange_transaction_rate": 0.000030699,
+        "exchange_transaction_rate": 0.0000307,
         "stt_buy_rate": 0.001,
         "stt_sell_rate": 0.001,
         "stamp_buy_rate": 0.00015,
@@ -41,14 +42,14 @@ _PRODUCTS: dict[str, dict[str, Any]] = {
         "basis": "cash turnover, both sides",
     },
     "equity_futures": {
-        "exchange_transaction_rate": 0.000018299,
+        "exchange_transaction_rate": 0.0000183,
         "stt_buy_rate": 0.0,
         "stt_sell_rate": 0.0005,
         "stamp_buy_rate": 0.00002,
         "basis": "futures traded value, both sides",
     },
     "equity_options": {
-        "exchange_transaction_rate": 0.000355299,
+        "exchange_transaction_rate": 0.0003553,
         "stt_buy_rate": 0.0,
         "stt_sell_rate": 0.0015,
         "stamp_buy_rate": 0.00003,
@@ -76,6 +77,8 @@ def get_nse_cost_schedule(
         raise ValueError(f"unsupported NSE product; choose one of: {', '.join(_PRODUCTS)}")
     if requested_date < _EFFECTIVE_FROM:
         raise ValueError("no complete verified NSE schedule is registered for this date")
+    if requested_date > _VERIFIED_THROUGH:
+        raise ValueError("NSE schedule is not verified beyond 2027-01-01")
     values = _PRODUCTS[key]
     schedule = IndianMarketCostSchedule(
         brokerage_per_order=brokerage_per_order,
@@ -98,6 +101,7 @@ def get_nse_cost_schedule(
         "requested_as_of": requested_date.isoformat(),
         "effective_from": _EFFECTIVE_FROM.isoformat(),
         "effective_to": None,
+        "verified_through": _VERIFIED_THROUGH.isoformat(),
         "charge_base": values["basis"],
         "schedule": schedule.__dict__,
         "sources": dict(NSE_COST_SOURCES),
