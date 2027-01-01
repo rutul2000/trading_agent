@@ -170,11 +170,13 @@ def validate_futures_history(
                 prior_near, current_near = prior_by_expiry[near_expiry], current_by_expiry[near_expiry]
                 prior_far, current_far = prior_by_expiry[far_expiry], current_by_expiry[far_expiry]
                 near_delta_units = (
-                    current_near.open_interest - prior_near.open_interest
-                ) * current_near.lot_size
+                    current_near.open_interest * current_near.lot_size
+                    - prior_near.open_interest * prior_near.lot_size
+                )
                 far_delta_units = (
-                    current_far.open_interest - prior_far.open_interest
-                ) * current_far.lot_size
+                    current_far.open_interest * current_far.lot_size
+                    - prior_far.open_interest * prior_far.lot_size
+                )
                 matched = min(-near_delta_units, far_delta_units) if near_delta_units < 0 and far_delta_units > 0 else 0
                 rollover_observations.append({
                     "from_observed_at": previous_stamp.isoformat(),
