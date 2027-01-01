@@ -241,7 +241,7 @@ def latest_option_analytics(
 @router.get("/options/strategy/latest")
 def latest_options_strategy(
     underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
-    expiry: str | None = Query(None, pattern=r"^\\d{4}-\\d{2}-\\d{2}$"),
+    expiry: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     max_gap_seconds: int = Query(900, ge=1, le=86400),
     max_age_seconds: int = Query(120, ge=1, le=3600),
 ):
