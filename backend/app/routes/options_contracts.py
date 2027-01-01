@@ -109,3 +109,78 @@ async def latest_option_contract_payoff(
         raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/strategy/compare")
+def compare_option_strategies(
+    underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
+    max_expiries: int = Query(6, ge=1, le=12),
+    max_gap_seconds: int = Query(900, ge=1, le=86400),
+    max_age_seconds: int = Query(120, ge=1, le=3600),
+    max_spread_pct: float = Query(2.0, gt=0, le=10),
+    min_direction_score: float = Query(20.0, ge=0, le=100),
+    limit: int = Query(10, ge=1, le=20),
+):
+    """Compare research-only long CE/PE shortlists across stored verified expiries."""
+    from ..market_data.option_snapshots import (
+        latest_option_chain_with_oi_changes,
+        list_stored_option_expiries,
+    )
+    from ..market_data.options_strategy import build_options_engine_input
+    from ..market_data.options_strategy_intelligence import (
+        compare_expiry_strategy_results,
+        evaluate_options_strategy,
+    )
+    from ..strategy_engines.options import OptionsEngine
+
+    normalized = underlying.strip().upper()
+    try:
+        expiries = list_stored_option_expiries(normalized, limit=max_expiries)
+        if not expiries:
+            raise HTTPException(404, "No verified live/delayed option-chain expiries are stored for this underlying.")
+        per_expiry = []
+        for expiry in expiries:
+            snapshot = latest_option_chain_with_oi_changes(
+                normalized, expiry, max_gap_seconds=max_gap_seconds
+            )
+            if snapshot is None:
+                continue
+            engine_input = build_options_engine_input(
+                snapshot, max_age_seconds=max_age_seconds
+            )
+            if not engine_input["chain_fresh"]:
+                per_expiry.append({
+                    "underlying": normalized, "expiry": expiry,
+                    "status": "blocked", "reason": "chain_not_fresh_verified",
+                    "candidates": [], "paper_trading": True,
+                    "live_execution_enabled": False,
+                })
+                continue
+            signal = OptionsEngine().analyze(engine_input)
+            result = evaluate_options_strategy(
+                engine_input, signal, max_spread_pct=max_spread_pct,
+                min_direction_score=min_direction_score, limit=limit,
+            )
+            per_expiry.append(result)
+        comparison = compare_expiry_strategy_results(per_expiry, limit=limit)
+        return {
+            "underlying": normalized,
+            "status": comparison["status"],
+            "expiries_requested": max_expiries,
+            "expiry_results": per_expiry,
+            "comparison": comparison,
+            "methodology": {
+                "directional_engine": "OptionsEngine; heuristic score and confidence are not calibrated probabilities",
+                "eligible_positions": "long CE for bullish context; long PE for bearish context",
+                "candidate_ranking": "directional alignment, absolute-delta fit, quoted spread, historical IV suitability when available",
+                "expiry_source": "distinct expiries with verified live/delayed persisted chain observations",
+                "lot_size": "not assumed in strategy ranking; use exact verified instrument metadata for lot-level payoff",
+            },
+            "paper_trading": True,
+            "live_execution_enabled": False,
+            "execution_enabled": False,
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
