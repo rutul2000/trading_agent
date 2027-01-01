@@ -25,6 +25,7 @@ from ..strategy_engines.benchmark_research import evaluate_benchmark_relative_pe
 from ..strategy_engines.oos_bootstrap import evaluate_active_return_bootstrap
 from ..strategy_engines.backtest_overfitting import evaluate_probability_of_backtest_overfitting
 from ..strategy_engines.deflated_sharpe import evaluate_deflated_sharpe_ratio
+from ..strategy_engines import experiment_registry
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -499,3 +500,118 @@ def research_deflated_sharpe(request: DeflatedSharpeRequest):
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class ResearchExperimentCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    objective: str = Field(default="", max_length=2000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResearchTrialCreateRequest(BaseModel):
+    strategy_key: str = Field(min_length=1, max_length=200)
+    strategy_version: str = Field(min_length=1, max_length=100)
+    parameters: dict[str, Any]
+    universe: dict[str, Any]
+    data_provenance: dict[str, Any]
+    code_revision: str = Field(default="", max_length=200)
+
+
+class ResearchTrialEventRequest(BaseModel):
+    status: str
+    note: str = Field(default="", max_length=2000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ResearchEvaluationRecordRequest(BaseModel):
+    diagnostic: str
+    trial_ids: list[str] = Field(min_length=1, max_length=10000)
+    report: dict[str, Any]
+
+
+@router.post("/research/experiments")
+def create_research_experiment(request: ResearchExperimentCreateRequest):
+    """Create an immutable experiment container for strategy research trials."""
+    try:
+        return experiment_registry.create_experiment(
+            request.name, request.objective, request.metadata
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/research/experiments")
+def list_research_experiments(limit: int = 50):
+    """List recent research experiments and their registered trial counts."""
+    if limit < 1 or limit > 200:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 200")
+    return {"experiments": experiment_registry.list_experiments(limit=limit)}
+
+
+@router.get("/research/experiments/{experiment_id}")
+def get_research_experiment(experiment_id: str):
+    """Return experiment metadata and its immutable trial identities."""
+    try:
+        return experiment_registry.get_experiment(experiment_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404 if "does not exist" in str(exc) else 422, detail=str(exc)) from exc
+
+
+@router.post("/research/experiments/{experiment_id}/trials")
+def register_research_trial(experiment_id: str, request: ResearchTrialCreateRequest):
+    """Register a strategy configuration with a canonical SHA-256 fingerprint."""
+    try:
+        return experiment_registry.register_trial(
+            experiment_id=experiment_id,
+            strategy_key=request.strategy_key,
+            strategy_version=request.strategy_version,
+            parameters=request.parameters,
+            universe=request.universe,
+            data_provenance=request.data_provenance,
+            code_revision=request.code_revision,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404 if "does not exist" in str(exc) else 422, detail=str(exc)) from exc
+
+
+@router.get("/research/trials/{trial_id}")
+def get_research_trial(trial_id: str):
+    """Return an immutable trial definition and its append-only status history."""
+    try:
+        return experiment_registry.get_trial(trial_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/research/trials/{trial_id}/events")
+def append_research_trial_event(trial_id: str, request: ResearchTrialEventRequest):
+    """Append a validated trial lifecycle event; prior events are never overwritten."""
+    try:
+        return experiment_registry.append_trial_event(
+            trial_id, request.status, request.note, request.metadata
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404 if "does not exist" in str(exc) else 422, detail=str(exc)) from exc
+
+
+@router.post("/research/experiments/{experiment_id}/evaluations")
+def record_research_evaluation(
+    experiment_id: str, request: ResearchEvaluationRecordRequest
+):
+    """Persist an immutable snapshot of a caller-computed research diagnostic."""
+    try:
+        return experiment_registry.record_evaluation(
+            experiment_id, request.diagnostic, request.trial_ids, request.report
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404 if "does not exist" in str(exc) else 422, detail=str(exc)) from exc
+
+
+@router.get("/research/experiments/{experiment_id}/governance")
+def research_experiment_governance(experiment_id: str):
+    """Summarize trial lifecycle and diagnostic coverage without auto-selecting a strategy."""
+    try:
+        return experiment_registry.get_governance_report(experiment_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
