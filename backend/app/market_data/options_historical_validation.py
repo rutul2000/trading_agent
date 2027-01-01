@@ -173,6 +173,13 @@ def validate_historical_option_expiries(
                 })
                 continue
             expiry_header = expiry_headers[-1]
+            # Keep the terminal observation and all entry/markout observations
+            # within one provider/source lineage; never splice data feeds.
+            history = [
+                item for item in history
+                if item["provider"] == expiry_header["provider"]
+                and item["source"] == expiry_header["source"]
+            ]
             # Load all contracts for this expiry in one query. This avoids an
             # N-snapshots x N-contracts query pattern on large stored histories.
             contract_rows = con.execute(
