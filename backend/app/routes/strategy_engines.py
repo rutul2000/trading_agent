@@ -378,3 +378,20 @@ def research_attribution_stability(request: AttributionStabilityRequest):
         return evaluate_attribution_stability(request.folds, top_k=request.top_k)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class RegimeClassificationRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    regimes: list[str] = Field(min_length=2, max_length=20)
+
+
+@router.post("/research/regime-classification")
+def research_regime_classification(request: RegimeClassificationRequest):
+    """Evaluate caller-supplied regime predictions across chronological OOF folds."""
+    try:
+        return evaluate_regime_classification(
+            request.folds, regimes=request.regimes
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
