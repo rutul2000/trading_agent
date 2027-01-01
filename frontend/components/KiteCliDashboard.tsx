@@ -102,11 +102,11 @@ export default function KiteCliDashboard() {
   useEffect(() => {
     if (!status?.available || !status.authenticated || !symbolsParam) return;
     let cancelled = false;
-    postApi('/api/kite-cli/ingestion/start', { symbols: watchlist })
-      .then(() => { if (!cancelled) setNotice('Managed live ingestion active for ' + watchlist.length + ' watchlist symbols.'); })
+    postApi('/api/kite-cli/ingestion/start', { symbols: watchlist.filter(symbol => symbol !== selected) })
+      .then(() => { if (!cancelled) setNotice('Managed live ingestion active for ' + Math.max(0, watchlist.length - 1) + ' background symbols.'); })
       .catch((error: any) => { if (!cancelled) setNotice('Multi-symbol ingestion: ' + error.message); });
     return () => { cancelled = true; };
-  }, [status?.available, status?.authenticated, symbolsParam, watchlist]);
+  }, [status?.available, status?.authenticated, symbolsParam, watchlist, selected]);
 
   const activeQuote = quotes[selected];
 
