@@ -22,6 +22,7 @@ from ..strategy_engines.ml_research import (
 from ..strategy_engines.regime_research import evaluate_regime_classification
 from ..strategy_engines.regime_performance import evaluate_regime_conditioned_performance
 from ..strategy_engines.benchmark_research import evaluate_benchmark_relative_performance
+from ..strategy_engines.oos_bootstrap import evaluate_active_return_bootstrap
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -428,6 +429,29 @@ def research_benchmark_relative_performance(request: BenchmarkRelativePerformanc
     try:
         return evaluate_benchmark_relative_performance(
             request.folds, periods_per_year=request.periods_per_year
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class ActiveReturnBootstrapRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    block_length: int = Field(default=5, ge=1, le=10000)
+    bootstrap_samples: int = Field(default=2000, ge=500, le=20000)
+    confidence_level: float = Field(default=0.95, ge=0.80, le=0.99)
+    seed: int = Field(default=7, ge=0, le=4294967295)
+
+
+@router.post("/research/active-return-bootstrap")
+def research_active_return_bootstrap(request: ActiveReturnBootstrapRequest):
+    """Estimate block-bootstrap uncertainty for paired OOS mean active returns."""
+    try:
+        return evaluate_active_return_bootstrap(
+            request.folds,
+            block_length=request.block_length,
+            bootstrap_samples=request.bootstrap_samples,
+            confidence_level=request.confidence_level,
+            seed=request.seed,
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
