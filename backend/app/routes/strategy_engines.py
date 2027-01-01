@@ -7,6 +7,10 @@ from pydantic import BaseModel, Field
 
 from ..strategy_engines.features import build_feature_snapshot
 from ..strategy_engines.evaluation import performance_metrics
+from ..strategy_engines.validation import (
+    IndianMarketCostSchedule, chronological_walk_forward_splits,
+    estimate_round_trip_cost,
+)
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -184,4 +188,69 @@ def unified_equity_from_stored_data(
             max_age_seconds=max_age_seconds,
         )
     except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class WalkForwardRequest(BaseModel):
+    observations: list[dict[str, Any]] = Field(min_length=3)
+    train_size: int = Field(ge=2)
+    test_size: int = Field(ge=1)
+    step_size: int | None = Field(default=None, ge=1)
+    gap: int = Field(default=0, ge=0)
+    expanding: bool = True
+
+
+class ValidationCostScheduleRequest(BaseModel):
+    brokerage_per_order: float = Field(ge=0)
+    brokerage_cap_per_order: float = Field(gt=0)
+    stt_sell_rate: float = Field(ge=0, le=1)
+    exchange_transaction_rate: float = Field(ge=0, le=1)
+    sebi_turnover_rate: float = Field(ge=0, le=1)
+    gst_rate: float = Field(ge=0, le=1)
+    stamp_buy_rate: float = Field(ge=0, le=1)
+    slippage_rate_per_side: float = Field(default=0, ge=0, le=1)
+    dp_charge_per_sell_order: float = Field(default=0, ge=0)
+    schedule_name: str = ""
+    effective_from: str = ""
+    source_reference: str = ""
+
+
+class ValidationRoundTripCostRequest(BaseModel):
+    side: str
+    quantity: int = Field(gt=0)
+    entry_price: float = Field(gt=0)
+    exit_price: float = Field(gt=0)
+    schedule: ValidationCostScheduleRequest
+
+
+@router.post("/validation/walk-forward-splits")
+def validation_walk_forward_splits(request: WalkForwardRequest):
+    """Create leakage-aware chronological train/gap/test windows."""
+    try:
+        return chronological_walk_forward_splits(
+            request.observations,
+            train_size=request.train_size,
+            test_size=request.test_size,
+            step_size=request.step_size,
+            gap=request.gap,
+            expanding=request.expanding,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/validation/round-trip-cost")
+def validation_round_trip_cost(request: ValidationRoundTripCostRequest):
+    """Estimate round-trip charges using a caller-supplied, date-effective schedule."""
+    try:
+        schedule = IndianMarketCostSchedule(**request.schedule.model_dump())
+        return estimate_round_trip_cost(
+            side=request.side,
+            quantity=request.quantity,
+            entry_price=request.entry_price,
+            exit_price=request.exit_price,
+            schedule=schedule,
+        )
+    except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
