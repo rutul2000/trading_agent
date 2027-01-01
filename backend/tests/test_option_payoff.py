@@ -158,3 +158,19 @@ def test_payoff_rejects_invalid_position_or_lot_count(kwargs):
 def test_payoff_rejects_invalid_scenario_prices():
     with pytest.raises(ValueError, match="cannot be negative"):
         calculate_expiry_payoff(_candidate(), _metadata(), scenario_spot_prices=[-1])
+
+
+def test_expiry_profile_uses_ist_cutoff_and_does_not_guess_calendar_class():
+    from app.market_data.option_payoff import expiry_profile
+    profile = expiry_profile("2027-01-01", as_of=datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc))
+    assert profile["status"] == "expiry_day"
+    assert profile["cutoff_convention"] == "15:30 Asia/Kolkata"
+    assert profile["weekly_or_monthly_classification"] is None
+    assert profile["holiday_adjustment"] == "not applied; listed expiry must come from verified instrument master"
+
+
+def test_expired_contract_is_reported_without_payoff_recommendation():
+    from app.market_data.option_payoff import expiry_profile
+    profile = expiry_profile("2026-12-31", as_of=datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc))
+    assert profile["status"] == "expired"
+    assert profile["time_to_expiry_years_act_365"] < 0
