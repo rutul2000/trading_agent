@@ -76,8 +76,8 @@ def _summary(samples: list[dict[str, Any]]) -> dict[str, Any]:
                 "median_return_pct": None, "mean_pnl_per_unit": None,
                 "profit_factor": None, "mean_premium_markout_pct": None,
                 "mean_iv_change_points": None, "mean_theta_run_rate_per_day": None}
-    returns = [float(item["expiry_return_pct"]) for item in samples]
-    pnls = [float(item["expiry_pnl_per_unit"]) for item in samples]
+    returns = [float(item["expiry_return_pct_before_costs"]) for item in samples]
+    pnls = [float(item["expiry_pnl_per_unit_before_costs"]) for item in samples]
     gains = sum(value for value in pnls if value > 0)
     losses = abs(sum(value for value in pnls if value < 0))
     markouts = [float(item["premium_markout_pct"]) for item in samples
@@ -235,16 +235,24 @@ def validate_historical_option_expiries(
                     markout_pct = None
                     iv_change_points = None
                     exit_header = None
+                    iv_observation_at = None
                     if first_later < last_before_cutoff:
                         _, exit_header, exit_contract = quotes[last_before_cutoff - 1]
                         exit_ltp = _finite_positive(exit_contract.get("ltp"))
                         if exit_ltp is not None:
                             markout_pct = (exit_ltp - premium) / premium * 100.0
-                        exit_iv, _ = _contract_iv_and_theta(
-                            exit_contract, float(exit_header["spot"]), expiry_date, exit_header["_stamp"]
-                        )
-                        if iv is not None and exit_iv is not None:
-                            iv_change_points = (exit_iv - iv) * 100.0
+                        # Use the last later quote with a solvable IV; the final
+                        # expiry-near quote can sit at intrinsic and be unsolvable.
+                        for quote_index in range(last_before_cutoff - 1, first_later - 1, -1):
+                            quote_stamp, iv_header, iv_contract = quotes[quote_index]
+                            exit_iv, _ = _contract_iv_and_theta(
+                                iv_contract, float(iv_header["spot"]), expiry_date, quote_stamp
+                            )
+                            if exit_iv is not None:
+                                iv_observation_at = iv_header["received_at"]
+                                if iv is not None:
+                                    iv_change_points = (exit_iv - iv) * 100.0
+                                break
                     days = max(0.0, (cutoff - entry_header["_stamp"]).total_seconds() / 86400.0)
                     samples.append({
                         "instrument_key": key, "option_type": side, "strike": strike,
@@ -308,7 +316,7 @@ def validate_historical_option_expiries(
             "exit_mark": "last later observed contract LTP before expiry cutoff",
             "expiry_outcome": "intrinsic value using last verified live/delayed spot snapshot received on expiry date at or before 15:30 IST",
             "theta": "entry-time BSM theta per calendar day and linear run-rate sensitivity; not realized theta attribution",
-            "iv": "entry/last-mark BSM IV derived from valid bid/ask midpoint; fixed 6% continuously compounded rate and 0% dividend yield",
+            "iv": "entry BSM IV compared with the last later valid bid/ask-midpoint IV observation before expiry cutoff; fixed 6% continuously compounded rate and 0% dividend yield",
             "costs": "excluded; gross per-unit outcomes only, before brokerage, taxes, exchange charges, spread impact and slippage",
             "statistical_caveat": "snapshot/contract observations overlap and are not independent trades; use chronological grouped walk-forward validation before drawing performance conclusions",
             "official_settlement": "not claimed; exchange settlement price is not inferred from the stored spot observation",
