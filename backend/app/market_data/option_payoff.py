@@ -10,6 +10,8 @@ from datetime import date, datetime, timezone
 import math
 from typing import Any
 
+from .option_analytics import IST, time_to_expiry_years
+
 
 def _finite(value: Any, field: str) -> float:
     if isinstance(value, bool):
@@ -30,12 +32,7 @@ def normalize_option_instrument_metadata(
     as_of: datetime | None = None,
     max_age_seconds: int = 36 * 60 * 60,
 ) -> dict[str, Any]:
-    """Validate one Kite master row and its cache freshness/provenance.
-
-    The CLI's daily instrument master is the authoritative source for token,
-    expiry, strike, tick size and lot size. A stale cache is never promoted to
-    verified metadata. No NSE lot-size fallback or symbol parsing is used.
-    """
+    """Validate one Kite master row and its cache freshness/provenance."""
     if not isinstance(record, dict) or not isinstance(cache_info, dict):
         raise ValueError("record and cache_info must be objects")
     if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or not 60 <= max_age_seconds <= 7 * 86400:
@@ -61,9 +58,8 @@ def normalize_option_instrument_metadata(
     instrument_type = str(record.get("instrument_type") or "").upper()
     tradingsymbol = str(record.get("tradingsymbol") or "").strip().upper()
     underlying = str(record.get("name") or "").strip().upper()
-    expiry_raw = record.get("expiry")
     try:
-        expiry = date.fromisoformat(str(expiry_raw)).isoformat()
+        expiry = date.fromisoformat(str(record.get("expiry"))).isoformat()
         strike = _finite(record.get("strike"), "strike")
         lot_size_raw = record.get("lot_size")
         tick_size = _finite(record.get("tick_size"), "tick_size")
@@ -101,25 +97,52 @@ def normalize_option_instrument_metadata(
             "cache_age_seconds": round(age, 3), "max_age_seconds": max_age_seconds}
 
 
-def match_option_instrument(
-    candidate: dict[str, Any], metadata_result: dict[str, Any]
-) -> dict[str, Any]:
+def match_option_instrument(candidate: dict[str, Any], metadata_result: dict[str, Any]) -> dict[str, Any]:
     """Join screening candidate to metadata only on exact identity fields."""
     metadata = (metadata_result or {}).get("metadata")
     if (not isinstance(candidate, dict) or not isinstance(metadata, dict)
             or metadata_result.get("status") != "ok" or metadata.get("verified") is not True):
         return {"status": "unavailable", "reason": "verified_instrument_metadata_unavailable",
                 "metadata": None}
+    try:
+        strike_matches = _finite(candidate.get("strike"), "candidate strike") == metadata["strike"]
+    except ValueError:
+        strike_matches = False
     checks = {
         "instrument_key": str(candidate.get("instrument_key") or "").upper() == metadata["instrument_key"],
         "expiry": str(candidate.get("expiry")) == metadata["expiry"],
-        "strike": _finite(candidate.get("strike"), "candidate strike") == metadata["strike"],
+        "strike": strike_matches,
         "option_type": str(candidate.get("option_type") or "").upper() == metadata["option_type"],
     }
     if not all(checks.values()):
         return {"status": "mismatch", "reason": "instrument_identity_mismatch",
                 "identity_checks": checks, "metadata": None}
     return {"status": "ok", "reason": None, "identity_checks": checks, "metadata": metadata}
+
+
+def expiry_profile(expiry: str, *, as_of: datetime | None = None) -> dict[str, Any]:
+    """Describe time remaining to the documented 15:30 IST expiry convention.
+
+    Does not label weekly/monthly or adjust expiry dates for holidays because
+    those require a versioned exchange contract calendar.
+    """
+    reference = as_of or datetime.now(IST)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        raise ValueError("as_of must be timezone-aware")
+    expiry_date = date.fromisoformat(expiry)
+    years = time_to_expiry_years(expiry_date, reference)
+    seconds = years * 365.0 * 24.0 * 60.0 * 60.0
+    return {
+        "expiry": expiry_date.isoformat(),
+        "as_of": reference.isoformat(),
+        "time_to_expiry_years_act_365": years,
+        "time_to_expiry_days": seconds / 86400.0,
+        "calendar_days_remaining": (expiry_date - reference.astimezone(IST).date()).days,
+        "status": "expired" if seconds <= 0 else "expiry_day" if expiry_date == reference.astimezone(IST).date() else "upcoming",
+        "cutoff_convention": "15:30 Asia/Kolkata",
+        "holiday_adjustment": "not applied; listed expiry must come from verified instrument master",
+        "weekly_or_monthly_classification": None,
+    }
 
 
 def calculate_expiry_payoff(
@@ -129,6 +152,7 @@ def calculate_expiry_payoff(
     position: str = "long",
     lots: int = 1,
     scenario_spot_prices: list[float] | None = None,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
     """Calculate long/short expiry P&L per unit and per verified lot."""
     joined = match_option_instrument(candidate, metadata_result)
@@ -156,22 +180,6 @@ def calculate_expiry_payoff(
         None if side == "CE" and position == "long"
         else (max(strike - premium, 0.0) if side == "PE" and position == "long" else premium)
     )
-    per_unit = {
-        "premium": premium,
-        "breakeven_at_expiry": breakeven,
-        "max_loss": max_loss_per_unit,
-        "max_profit": max_profit_per_unit,
-        "payoff_basis": "expiry intrinsic value less/plus midpoint premium; before costs",
-    }
-    per_lot = {
-        "lot_size": lot_size,
-        "lots": lots,
-        "quantity": quantity,
-        "premium_value": premium * quantity,
-        "max_loss": None if max_loss_per_unit is None else max_loss_per_unit * quantity,
-        "max_profit": None if max_profit_per_unit is None else max_profit_per_unit * quantity,
-        "unbounded_risk": side == "CE" and position == "short",
-    }
     scenarios = []
     for raw_spot in scenario_spot_prices or []:
         scenario_spot = _finite(raw_spot, "scenario_spot_price")
@@ -189,9 +197,22 @@ def calculate_expiry_payoff(
     return {
         "status": "ok", "reason": None, "underlying": joined["metadata"]["underlying"],
         "instrument_key": joined["metadata"]["instrument_key"], "expiry": joined["metadata"]["expiry"],
+        "expiry_profile": expiry_profile(joined["metadata"]["expiry"], as_of=as_of),
         "strike": strike, "option_type": side, "position": position,
-        "instrument_metadata": joined["metadata"], "per_unit": per_unit,
-        "per_lot": per_lot, "scenarios": scenarios,
+        "instrument_metadata": joined["metadata"],
+        "per_unit": {
+            "premium": premium, "breakeven_at_expiry": breakeven,
+            "max_loss": max_loss_per_unit, "max_profit": max_profit_per_unit,
+            "payoff_basis": "expiry intrinsic value less/plus midpoint premium; before costs",
+        },
+        "per_lot": {
+            "lot_size": lot_size, "lots": lots, "quantity": quantity,
+            "premium_value": premium * quantity,
+            "max_loss": None if max_loss_per_unit is None else max_loss_per_unit * quantity,
+            "max_profit": None if max_profit_per_unit is None else max_profit_per_unit * quantity,
+            "unbounded_risk": side == "CE" and position == "short",
+        },
+        "scenarios": scenarios,
         "assumptions": {
             "premium_source": "observed bid_ask midpoint from screened snapshot",
             "expiry_payoff": "European intrinsic value at expiry",
