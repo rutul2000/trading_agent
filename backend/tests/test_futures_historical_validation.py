@@ -88,7 +88,8 @@ def test_historical_futures_validation_computes_price_oi_basis_and_rollover_prox
     assert rollover["rollover_proxy_detected"] is True
     assert rollover["matched_oi_transfer_proxy_units"] == 26000
     expiry = result["expiry_session_basis_observations"]
-    assert len(expiry) == 2
+    # Only the near-month contract expires on this observation date; the far month does not.
+    assert len(expiry) == 1
     assert expiry[0]["within_convergence_threshold"] is True
     assert "not official settlement" in expiry[0]["interpretation"]
     assert result["live_execution_enabled"] is False
