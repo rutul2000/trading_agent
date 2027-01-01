@@ -27,3 +27,43 @@ The estimator accepts an explicit cost schedule with decimal-fraction rates and 
 5. Report net expectancy, profit factor, max drawdown, Sharpe/Sortino, turnover, exposure and out-of-sample degradation; do not optimize accuracy alone.
 
 Paper trading remains enabled. Live execution remains disabled.
+
+
+## NSE date-effective cost registry and event-driven fill simulation
+
+The registry supports four NSE product classifications only: equity delivery,
+equity intraday, equity futures and equity options. It returns a versioned
+schedule effective from **2026-04-01**, the latest effective date among the
+included statutory inputs. The exchange transaction rates are effective from
+2026-03-01; STT rates are effective from 2026-04-01; stamp duty is based on the
+central securities stamp-duty schedule effective from 2020-07-01; SEBI turnover
+fees are Rs 10 per crore; GST on SEBI fees is 18%. Source URLs and effective-date
+provenance are returned with each schedule. Dates before 2026-04-01 and
+unsupported products are rejected rather than extrapolated.
+
+Brokerage and DP charges are not statutory and default to zero; callers must
+supply broker/account-specific values. Options exercise STT on intrinsic value
+is not part of the premium-trading round-trip estimate. The registry is NSE
+only and is not a broker contract-note calculator.
+
+### Event-driven fills
+
+`POST /api/strategy-engines/validation/event-driven-fills` accepts ordered,
+timezone-aware OHLCV bars and market or stop-market order events. An order can
+only begin filling on a bar strictly after its submission timestamp. Market
+orders reference the next eligible bar open. Stop-market orders trigger on the
+bar high/low and use the worse of the bar open and stop price to model gaps.
+Adverse slippage is applied after the reference price.
+
+A shared per-bar volume budget limits aggregate fills to the configured
+participation rate (capped at 25%). Partial fills may remain pending for a
+bounded number of bars; residual quantity expires. This is a conservative
+bar-based approximation, not proof of queue execution. No limit orders,
+bid/ask reconstruction, market-impact calibration, latency, margin or broker
+integration is included.
+
+New read-only endpoints:
+- `POST /api/strategy-engines/validation/nse-cost-schedule`
+- `POST /api/strategy-engines/validation/event-driven-fills`
+
+Paper trading remains enabled; live execution remains disabled.
