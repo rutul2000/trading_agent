@@ -63,10 +63,10 @@ def _snapshot(connection, stamp, spot, *, expiry=EXPIRY, verified=True,
 
 def test_expiry_validation_uses_only_verified_expiry_day_spot_and_reports_gross_outcomes(history_db):
     entry = datetime(2026, 12, 21, 10, 0, tzinfo=IST)
-    pre_expiry = datetime(2026, 12, 30, 10, 0, tzinfo=IST)
+    pre_expiry = datetime(2026, 12, 28, 10, 0, tzinfo=IST)
     expiry_observation = datetime(2026, 12, 31, 15, 0, tzinfo=IST)
     _snapshot(history_db, entry, 100, iv=0.30)
-    _snapshot(history_db, pre_expiry, 105, iv=0.25)
+    _snapshot(history_db, pre_expiry, 100, iv=0.25)
     terminal_id = _snapshot(history_db, expiry_observation, 120, ltp_override=20)
 
     result = options_historical_validation.validate_historical_option_expiries(
