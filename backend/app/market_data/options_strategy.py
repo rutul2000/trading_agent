@@ -126,7 +126,7 @@ def build_options_engine_input(
         "limitations": [
             "PCR and spread statistics cover only strikes present in the captured chain window.",
             "OI-change percentages are emitted only when every displayed contract on that side has a comparable prior snapshot.",
-            "Historical ATM IV rank/percentile remain unavailable until enough verified, comparable prior midpoint observations exist." if iv_context.get("status") != "ok" else "Historical ATM IV uses prior verified snapshots only; it is expiry-specific and model-assumption dependent.",
+            "IV rank is unavailable because a sufficiently long, comparable historical IV series of verified prior midpoint observations is not yet available." if iv_context.get("status") != "ok" else "Historical ATM IV uses prior verified snapshots only; it is expiry-specific and model-assumption dependent.",
             "Contract candidates are withheld because verified lot-size and exchange instrument-master enrichment are not yet joined.",
             "Kite CLI chain freshness uses local receipt time because the provider snapshot has no exchange timestamp.",
         ],
