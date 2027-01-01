@@ -67,3 +67,43 @@ New read-only endpoints:
 - `POST /api/strategy-engines/validation/event-driven-fills`
 
 Paper trading remains enabled; live execution remains disabled.
+
+
+## Out-of-sample fold reporting and portfolio risk
+
+New read-only endpoints:
+
+- `POST /api/strategy-engines/validation/out-of-sample`
+- `POST /api/strategy-engines/validation/portfolio-risk`
+
+The out-of-sample reporter accepts realized net-return observations grouped by
+chronological test fold. It rejects duplicate/non-increasing timestamps,
+overlapping folds, out-of-order folds and a holdout that does not begin strictly
+after the final fold. It reports each fold independently and a pooled result
+formed only by concatenating non-overlapping test periods. An optional holdout
+is reported separately and is never included in the fold aggregate. Trade
+returns may be supplied separately for win rate, profit factor and expectancy;
+period returns drive compounded performance, drawdown, annualized volatility,
+Sharpe and Sortino.
+
+The reporter does not fit a model or tune parameters. The caller remains
+responsible for fitting and feature/label construction strictly within each
+training fold, ensuring that test-fold returns are net of the intended cost and
+fill assumptions, and keeping the holdout untouched until final evaluation.
+The endpoint cannot independently prove that upstream data was not leaked or
+that a purported holdout was never inspected. Annualization assumes equally
+spaced observations and an explicit caller-supplied periods-per-year value.
+
+Portfolio risk accepts chronological portfolio snapshots with equity, gross
+and net exposure, turnover and symbol-level position market values. It reports
+equity-curve returns, compounded and annualized performance, drawdown, gross
+and net exposure as a percentage of equity, maximum single-position weight,
+position HHI/effective count, and cumulative turnover relative to average
+equity. Market values, exposure and turnover must use consistent currency
+units. Position weights may exceed 100% when leverage is present.
+
+This increment is descriptive analytics only. It does not reconcile broker
+holdings, infer missing valuations, estimate covariance, VaR or expected
+shortfall, or run stress tests. No portfolio optimizer, parameter selection,
+broker calls or order placement is introduced. Paper trading remains enabled;
+live execution remains disabled.
