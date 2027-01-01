@@ -96,7 +96,9 @@ def build_options_engine_input(
         return bucket["oi_change"] / bucket["baseline_oi"] * 100.0
 
     from .historical_iv import historical_atm_iv_context
+    from .option_contract_screening import screen_option_contracts
     iv_context = historical_atm_iv_context(snapshot)
+    contract_screening = screen_option_contracts(snapshot, as_of=reference, max_age_seconds=max_age_seconds)
 
     return {
         "underlying": snapshot.get("underlying"),
@@ -111,7 +113,8 @@ def build_options_engine_input(
         "iv_percentile": iv_context.get("iv_percentile"),
         "historical_iv": iv_context,
         "chain_fresh": freshness_ok,
-        "contract_candidates": [],
+        "contract_candidates": contract_screening.get("call_candidates", []) + contract_screening.get("put_candidates", []),
+        "contract_screening": contract_screening,
         "snapshot_id": snapshot.get("snapshot_id"),
         "snapshot_received_at": received_raw,
         "snapshot_age_seconds": round(age_seconds, 3) if age_seconds is not None else None,
@@ -127,7 +130,7 @@ def build_options_engine_input(
             "PCR and spread statistics cover only strikes present in the captured chain window.",
             "OI-change percentages are emitted only when every displayed contract on that side has a comparable prior snapshot.",
             "IV rank is unavailable because a sufficiently long, comparable historical IV series of verified prior midpoint observations is not yet available." if iv_context.get("status") != "ok" else "Historical ATM IV uses prior verified snapshots only; it is expiry-specific and model-assumption dependent.",
-            "Contract candidates are withheld because verified lot-size and exchange instrument-master enrichment are not yet joined.",
+            "Contract screening is per underlying unit; lot-size enrichment and lot-level payoff remain unavailable, so no contract recommendation is enabled.",
             "Kite CLI chain freshness uses local receipt time because the provider snapshot has no exchange timestamp.",
         ],
         "paper_trading": True,
