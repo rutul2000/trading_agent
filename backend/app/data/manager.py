@@ -117,6 +117,7 @@ class DataManager:
             bucket = (epoch // seconds) * seconds
             key = (symbol, timeframe)
             current = self._live_candles.get(key)
+            invalid_persisted_time = None
             if current is None:
                 with get_connection() as con:
                     row = con.execute(
@@ -135,9 +136,13 @@ class DataManager:
                         # Do not repair or overwrite the bad historical row. Start
                         # a new bar only when the next valid tick advances its bucket.
                         current = None
+                        invalid_persisted_time = int(row["time"])
                     else:
                         self._live_candles[key] = current
             if current and bucket < int(current["time"]):
+                continue
+            if invalid_persisted_time is not None and bucket <= invalid_persisted_time:
+                # Never replace a malformed historical row in its own bucket.
                 continue
             if not current or bucket > int(current["time"]):
                 candle = {
