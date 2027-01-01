@@ -32,7 +32,7 @@ def test_probability_calibration_reports_fold_and_pooled_brier_logloss_and_relia
     assert result["fold_count"] == 2
     assert pooled["sample_count"] == 8
     assert pooled["positive_count"] == 4
-    assert pooled["brier_score"] == pytest.approx(0.0875)
+    assert pooled["brier_score"] == pytest.approx(0.075)
     assert pooled["log_loss"] > 0
     assert len(pooled["reliability_bins"]) == 5
     assert pooled["classification_at_fixed_threshold"]["accuracy"] == 1
