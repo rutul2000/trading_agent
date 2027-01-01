@@ -24,6 +24,7 @@ from ..strategy_engines.regime_performance import evaluate_regime_conditioned_pe
 from ..strategy_engines.benchmark_research import evaluate_benchmark_relative_performance
 from ..strategy_engines.oos_bootstrap import evaluate_active_return_bootstrap
 from ..strategy_engines.backtest_overfitting import evaluate_probability_of_backtest_overfitting
+from ..strategy_engines.deflated_sharpe import evaluate_deflated_sharpe_ratio
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -474,6 +475,27 @@ def research_backtest_overfitting(request: BacktestOverfittingRequest):
             slices=request.slices,
             selection_metric=request.selection_metric,
             max_partitions=request.max_partitions,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class DeflatedSharpeRequest(BaseModel):
+    observations: list[dict[str, Any]] = Field(min_length=3, max_length=1000000)
+    trial_registry: list[dict[str, Any]] = Field(min_length=2, max_length=10000)
+    effective_trial_count: int | None = Field(default=None, ge=2, le=10000)
+    risk_free_rate_pct: float = Field(default=0.0, gt=-100.0)
+
+
+@router.post("/research/deflated-sharpe")
+def research_deflated_sharpe(request: DeflatedSharpeRequest):
+    """Estimate DSR using selected returns and an auditable trial registry."""
+    try:
+        return evaluate_deflated_sharpe_ratio(
+            request.observations,
+            request.trial_registry,
+            effective_trial_count=request.effective_trial_count,
+            risk_free_rate_pct=request.risk_free_rate_pct,
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
