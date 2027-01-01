@@ -154,6 +154,7 @@ def assemble_stored_unified_equity(
                 microstructure = analyze_equity_microstructure(
                     current,
                     timeframe_minutes=minutes,
+                    opening_range_minutes=max(15, minutes),
                     previous_session_candles=previous or None,
                     previous_session_complete=previous_complete,
                 )
