@@ -35,10 +35,8 @@ def test_bootstrap_returns_reproducible_interval_and_preserves_fold_sizes():
     assert result["sample_count"] == 12
     assert [row["sample_count"] for row in result["folds"]] == [6, 6]
     interval = result["bootstrap"]["confidence_interval_pct"]
-    assert interval["lower"] <= result["observed_mean_active_return_pct"] <= interval["upper"] or (
-        interval["lower"] > result["observed_mean_active_return_pct"]
-        or interval["upper"] < result["observed_mean_active_return_pct"]
-    )
+    assert interval["lower"] <= interval["upper"]
+    assert result["bootstrap"]["standard_error_pct"] >= 0
     assert result["integrity"]["strategy_benchmark_pairing_preserved"] is True
 
 
