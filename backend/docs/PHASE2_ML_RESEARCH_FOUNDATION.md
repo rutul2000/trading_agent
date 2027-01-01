@@ -68,3 +68,16 @@ Reported metrics include per-fold and pooled confusion matrices, accuracy, balan
 The endpoint does not define the ground-truth regime taxonomy, infer labels from returns/VIX/indicators, fit or select a classifier, tune thresholds, or access market data. The reference labeling policy must be specified independently and applied consistently. Any upstream regime labels and model predictions must be generated without using the evaluated fold's future information. This endpoint cannot prove that upstream training or label construction is leakage-free.
 
 Transition detection is descriptive: it does not measure economic costs of delayed detection, regime-specific strategy returns, or whether a regime-conditioned trading policy is profitable. Inspect fold-level metrics and class support; pooled metrics can conceal rare regimes and temporal degradation.
+
+
+## Regime-conditioned strategy performance and robustness
+
+Endpoint: `POST /api/strategy-engines/research/regime-conditioned-performance`
+
+This read-only endpoint evaluates caller-supplied realized strategy period returns grouped by caller-supplied regime labels across chronological, non-overlapping out-of-sample folds. Each observation contains a timezone-aware `timestamp`, a `regime` from the explicit regime universe, and a finite `return_pct` greater than -100. Each fold has a unique positive identifier and non-empty observations with strictly increasing timestamps.
+
+For each fold and pooled out-of-sample sample, the endpoint reports overall and per-regime sample count, mean and median period return, population volatility, win rate, profit factor, average win/loss, best/worst period, and downside deviation. Per-regime cross-fold robustness includes the fraction of observed folds with positive mean return, mean fold return, dispersion of fold means, and best/worst fold mean. Regimes with no observations remain visible with null metrics.
+
+Returns are assumed to be net of the intended transaction costs, taxes, slippage, sizing and fill assumptions. The endpoint deliberately does not compound or annualize regime-specific returns: observations belonging to one regime can be intermittent and unequally spaced, so treating them as consecutive equal-length periods would misstate performance. Profit factor is null when there are no losing observations. This is descriptive analysis, not a significance test or a profitability guarantee.
+
+Regime labels must be produced independently without future information. This endpoint consumes labels as supplied and cannot verify upstream label provenance, model training, execution assumptions, or cost treatment. Inspect per-fold sample counts and dispersion; pooled averages can hide sparse regimes and unstable results. Paper trading remains enabled; live execution remains disabled.

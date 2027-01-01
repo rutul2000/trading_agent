@@ -19,6 +19,8 @@ from ..strategy_engines.research_evaluation import (
 from ..strategy_engines.ml_research import (
     evaluate_probability_calibration, evaluate_attribution_stability,
 )
+from ..strategy_engines.regime_research import evaluate_regime_classification
+from ..strategy_engines.regime_performance import evaluate_regime_conditioned_performance
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -391,6 +393,23 @@ def research_regime_classification(request: RegimeClassificationRequest):
     """Evaluate caller-supplied regime predictions across chronological OOF folds."""
     try:
         return evaluate_regime_classification(
+            request.folds, regimes=request.regimes
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class RegimeConditionedPerformanceRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    regimes: list[str] = Field(min_length=2, max_length=20)
+
+
+@router.post("/research/regime-conditioned-performance")
+def research_regime_conditioned_performance(request: RegimeConditionedPerformanceRequest):
+    """Evaluate supplied strategy returns by regime across chronological OOS folds."""
+    try:
+        return evaluate_regime_conditioned_performance(
             request.folds, regimes=request.regimes
         )
     except (TypeError, ValueError) as exc:
