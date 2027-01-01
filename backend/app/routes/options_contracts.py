@@ -211,3 +211,26 @@ def compare_option_strategies(
         raise
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/strategy/historical-validation")
+def historical_options_strategy_validation(
+    underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
+    expiry: str | None = Query(None, pattern=r"^\\d{4}-\\d{2}-\\d{2}$"),
+    max_entry_snapshots: int = Query(500, ge=1, le=5000),
+    min_samples: int = Query(5, ge=1, le=10000),
+):
+    """Evaluate stored option observations against verified expiry-session spot."""
+    from ..market_data.options_historical_validation import validate_historical_option_expiries
+
+    # Keep direct route-level Python invocation consistent with FastAPI defaults.
+    expiry = getattr(expiry, "default", expiry)
+    max_entry_snapshots = getattr(max_entry_snapshots, "default", max_entry_snapshots)
+    min_samples = getattr(min_samples, "default", min_samples)
+    try:
+        return validate_historical_option_expiries(
+            underlying, expiry, max_entry_snapshots=max_entry_snapshots,
+            min_samples=min_samples,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
