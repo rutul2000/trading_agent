@@ -162,7 +162,7 @@ def test_payoff_rejects_invalid_scenario_prices():
 
 def test_expiry_profile_uses_ist_cutoff_and_does_not_guess_calendar_class():
     from app.market_data.option_payoff import expiry_profile
-    profile = expiry_profile("2027-01-01", as_of=datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc))
+    profile = expiry_profile("2027-01-01", as_of=datetime(2027, 1, 1, 9, 0, tzinfo=timezone.utc))
     assert profile["status"] == "expiry_day"
     assert profile["cutoff_convention"] == "15:30 Asia/Kolkata"
     assert profile["weekly_or_monthly_classification"] is None
