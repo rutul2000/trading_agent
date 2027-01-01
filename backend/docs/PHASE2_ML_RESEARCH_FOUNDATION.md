@@ -92,3 +92,16 @@ This read-only endpoint compares caller-supplied paired strategy and benchmark r
 Per-fold and pooled reports include sample count, arithmetic mean strategy and benchmark returns, mean active return, single-benchmark beta and correlation, annualized arithmetic alpha intercept, annualized tracking error, information ratio, and upside/downside capture. Beta uses sample covariance divided by sample benchmark variance. Alpha is the arithmetic per-period intercept multiplied by the caller-supplied periods per year. Tracking error uses sample standard deviation of active returns with square-root annualization. Capture compares arithmetic mean strategy and benchmark returns within positive- or negative-benchmark periods.
 
 The caller must supply synchronized returns in the same currency and period convention. Strategy returns should be net of intended fees, taxes, slippage, sizing and fill assumptions. Annualization assumes equally spaced observations. Alpha is not risk-free-adjusted Jensen alpha and does not prove skill. Capture ratios may be unstable with small conditional samples. Pooled statistics concatenate paired observations and do not compound across fold boundaries. The endpoint does not fetch benchmark data, infer factor exposures, fit models, test statistical significance, or issue trading recommendations.
+
+
+## Fold-aware out-of-sample active-return bootstrap
+
+Endpoint: `POST /api/strategy-engines/research/active-return-bootstrap`
+
+This read-only diagnostic estimates a percentile uncertainty interval for the pooled arithmetic mean active period return (strategy return minus synchronized benchmark return). Inputs are caller-supplied paired strategy and benchmark returns, grouped into chronological, non-overlapping out-of-sample folds. Each fold must contain at least the configured block length.
+
+The moving-block bootstrap resamples contiguous paired active-return blocks independently within each fold. It preserves each fold's original sample count, within-block order, and strategy/benchmark pairing. Fold boundaries are never crossed. The response reports the observed pooled mean active return, fold-level means and counts, bootstrap standard error, and the requested percentile confidence interval. A fixed seed makes runs reproducible.
+
+Defaults are 2,000 replications, block length 5 observations, 95% confidence, and seed 7. The API accepts 500–20,000 replications, block lengths of 1–10,000, and confidence levels from 80% to 99%. Choose block length based on the sampling frequency and plausible serial dependence; repeat the analysis across defensible block lengths as a sensitivity check.
+
+This interval is conditional on the supplied folds and the chosen resampling scheme. It is not a hypothesis-test p-value, proof of skill, or forecast of future performance. The method does not correct for multiple strategy trials, parameter searches, data snooping, survivorship bias or upstream leakage. Structural breaks within folds, sparse samples, or inconsistent return intervals can undermine the approximation. Returns must be synchronized; strategy returns should already include intended costs, taxes, slippage and fill assumptions. The statistic is mean active period return, not compounded wealth or a regime-specific metric.
