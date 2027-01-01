@@ -7,6 +7,7 @@ and all costs/fills are explicitly excluded. No missing history is synthesized.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, datetime, time
 from statistics import mean, median
@@ -192,6 +193,16 @@ def validate_historical_option_expiries(
                 contracts_by_snapshot[sid].append(item)
                 contracts_by_snapshot_and_key[sid][str(item["instrument_key"])] = item
             expiry_contracts = contracts_by_snapshot_and_key.get(int(expiry_header["id"]), {})
+            quote_history: dict[str, list[tuple[datetime, dict[str, Any], dict[str, Any]]]] = defaultdict(list)
+            for quote_header in history:
+                for quote_contract in contracts_by_snapshot.get(int(quote_header["id"]), []):
+                    quote_history[str(quote_contract["instrument_key"])].append(
+                        (quote_header["_stamp"], quote_header, quote_contract)
+                    )
+            quote_timestamps = {
+                key: [item[0] for item in quotes]
+                for key, quotes in quote_history.items()
+            }
 
             eligible = [item for item in history if item["_stamp"] < cutoff]
             eligible = eligible[-max_entry_snapshots:]
@@ -217,17 +228,15 @@ def validate_historical_option_expiries(
                     iv, theta = _contract_iv_and_theta(
                         contract, float(entry_header["spot"]), expiry_date, entry_header["_stamp"]
                     )
-                    later_quotes = [
-                        (later_header, contracts_by_snapshot_and_key.get(int(later_header["id"]), {}).get(key))
-                        for later_header in history
-                        if entry_header["_stamp"] < later_header["_stamp"] <= cutoff
-                        and key in contracts_by_snapshot_and_key.get(int(later_header["id"]), {})
-                    ]
+                    quotes = quote_history.get(key, [])
+                    stamps = quote_timestamps.get(key, [])
+                    first_later = bisect_right(stamps, entry_header["_stamp"])
+                    last_before_cutoff = bisect_right(stamps, cutoff)
                     markout_pct = None
                     iv_change_points = None
                     exit_header = None
-                    if later_quotes:
-                        exit_header, exit_contract = later_quotes[-1]
+                    if first_later < last_before_cutoff:
+                        _, exit_header, exit_contract = quotes[last_before_cutoff - 1]
                         exit_ltp = _finite_positive(exit_contract.get("ltp"))
                         if exit_ltp is not None:
                             markout_pct = (exit_ltp - premium) / premium * 100.0
@@ -279,11 +288,16 @@ def validate_historical_option_expiries(
             })
 
     total_samples = sum(item["sample_count"] for item in expiry_results)
+    has_expiry_spot = any(item.get("expiry_spot_observation") for item in expiry_results)
+    overall_status = "ok" if total_samples >= min_samples else (
+        "insufficient_history" if has_expiry_spot else "unavailable"
+    )
+    overall_reason = None if overall_status == "ok" else (
+        "below_minimum_sample_count" if has_expiry_spot else "verified_expiry_session_spot_history_unavailable"
+    )
     return {
-        "status": "ok" if total_samples >= min_samples else ("insufficient_history" if expiry_results else "unavailable"),
-        "reason": None if total_samples >= min_samples else (
-            "below_minimum_sample_count" if expiry_results else "no_verified_option_snapshot_history"
-        ),
+        "status": overall_status,
+        "reason": overall_reason,
         "underlying": normalized,
         "expiries_evaluated": len(expiry_results),
         "sample_count": total_samples,
