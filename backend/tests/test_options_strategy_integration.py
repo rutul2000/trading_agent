@@ -128,10 +128,18 @@ def test_latest_options_strategy_route_blocks_stale_snapshot(monkeypatch):
 
 
 
-def test_options_engine_input_includes_screened_per_unit_candidates_without_enabling_recommendations():
+def test_options_engine_input_includes_screened_per_unit_candidates_without_enabling_recommendations(monkeypatch):
     from app.market_data.option_analytics import black_scholes_price
     from zoneinfo import ZoneInfo
+    from app.market_data import historical_iv
 
+    # This test targets contract-screening integration; historical IV persistence
+    # has its own database-backed tests and must not depend on CI DB setup here.
+    monkeypatch.setattr(historical_iv, "historical_atm_iv_context", lambda snapshot: {
+        "status": "insufficient_history", "reason": "test_isolated_from_history_store",
+        "current_atm_iv": None, "iv_rank": None, "iv_percentile": None,
+        "history_observations": 0, "minimum_observations": 20,
+    })
     now = datetime(2027, 1, 1, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
     t = 28 / 365
     contracts = []
