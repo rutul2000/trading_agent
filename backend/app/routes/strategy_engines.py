@@ -16,7 +16,10 @@ from ..strategy_engines.execution_simulation import simulate_next_bar_fills
 from ..strategy_engines.research_evaluation import (
     evaluate_out_of_sample_folds, portfolio_risk_metrics,
 )
-from ..strategy_engines.ml_research import (\n    evaluate_probability_calibration, evaluate_attribution_stability,\n)\nfrom ..strategy_engines.equity_microstructure import analyze_equity_microstructure
+from ..strategy_engines.ml_research import (
+    evaluate_probability_calibration, evaluate_attribution_stability,
+)
+from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
 
