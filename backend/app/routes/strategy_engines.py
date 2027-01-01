@@ -13,6 +13,9 @@ from ..strategy_engines.validation import (
 )
 from ..strategy_engines.market_costs import get_nse_cost_schedule
 from ..strategy_engines.execution_simulation import simulate_next_bar_fills
+from ..strategy_engines.research_evaluation import (
+    evaluate_out_of_sample_folds, portfolio_risk_metrics,
+)
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -302,6 +305,42 @@ def validation_event_driven_fills(request: EventDrivenFillRequest):
             max_participation_rate=request.max_participation_rate,
             adverse_slippage_bps=request.adverse_slippage_bps,
             allow_partial_fills=request.allow_partial_fills,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class OutOfSampleFoldRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    holdout: dict[str, Any] | None = None
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+
+
+class PortfolioRiskRequest(BaseModel):
+    observations: list[dict[str, Any]] = Field(min_length=2)
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+
+
+@router.post("/validation/out-of-sample")
+def validation_out_of_sample(request: OutOfSampleFoldRequest):
+    """Report chronological test-fold metrics and a separate untouched holdout."""
+    try:
+        return evaluate_out_of_sample_folds(
+            request.folds,
+            holdout=request.holdout,
+            periods_per_year=request.periods_per_year,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/validation/portfolio-risk")
+def validation_portfolio_risk(request: PortfolioRiskRequest):
+    """Calculate portfolio performance, exposure, concentration and turnover."""
+    try:
+        return portfolio_risk_metrics(
+            request.observations,
+            periods_per_year=request.periods_per_year,
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
