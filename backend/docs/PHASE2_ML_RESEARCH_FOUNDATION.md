@@ -81,3 +81,14 @@ For each fold and pooled out-of-sample sample, the endpoint reports overall and 
 Returns are assumed to be net of the intended transaction costs, taxes, slippage, sizing and fill assumptions. The endpoint deliberately does not compound or annualize regime-specific returns: observations belonging to one regime can be intermittent and unequally spaced, so treating them as consecutive equal-length periods would misstate performance. Profit factor is null when there are no losing observations. This is descriptive analysis, not a significance test or a profitability guarantee.
 
 Regime labels must be produced independently without future information. This endpoint consumes labels as supplied and cannot verify upstream label provenance, model training, execution assumptions, or cost treatment. Inspect per-fold sample counts and dispersion; pooled averages can hide sparse regimes and unstable results. Paper trading remains enabled; live execution remains disabled.
+
+
+## Benchmark-relative out-of-sample performance
+
+Endpoint: `POST /api/strategy-engines/research/benchmark-relative-performance`
+
+This read-only endpoint compares caller-supplied paired strategy and benchmark returns across chronological, non-overlapping out-of-sample folds. Every observation must contain one timezone-aware timestamp, `strategy_return_pct`, and `benchmark_return_pct`; both returns refer to exactly the same period boundary. Fold identifiers are unique positive integers.
+
+Per-fold and pooled reports include sample count, arithmetic mean strategy and benchmark returns, mean active return, single-benchmark beta and correlation, annualized arithmetic alpha intercept, annualized tracking error, information ratio, and upside/downside capture. Beta uses sample covariance divided by sample benchmark variance. Alpha is the arithmetic per-period intercept multiplied by the caller-supplied periods per year. Tracking error uses sample standard deviation of active returns with square-root annualization. Capture compares arithmetic mean strategy and benchmark returns within positive- or negative-benchmark periods.
+
+The caller must supply synchronized returns in the same currency and period convention. Strategy returns should be net of intended fees, taxes, slippage, sizing and fill assumptions. Annualization assumes equally spaced observations. Alpha is not risk-free-adjusted Jensen alpha and does not prove skill. Capture ratios may be unstable with small conditional samples. Pooled statistics concatenate paired observations and do not compound across fold boundaries. The endpoint does not fetch benchmark data, infer factor exposures, fit models, test statistical significance, or issue trading recommendations.
