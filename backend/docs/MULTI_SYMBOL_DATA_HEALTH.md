@@ -14,7 +14,7 @@ The endpoint combines:
 - Managed Kite CLI stream state, when a symbol has a background stream.
 - Locally persisted candle count and requested-history coverage.
 - Latest stored candle age and configured freshness threshold.
-- Invalid OHLCV rows, duplicate and out-of-order timestamps, and detected intraday gaps.
+- Invalid OHLCV rows, duplicate and out-of-order timestamps, and detected intraday gaps, including the adjacent candle timestamps, elapsed seconds, estimated missing intervals and IST timestamps.
 - A per-symbol `research_ready` flag and aggregate health counts.
 
 Up to 20 comma-separated equity symbols are accepted. Unqualified symbols resolve to NSE storage first, with a legacy unqualified-symbol fallback. Exchange-qualified NSE/BSE symbols retain their exchange identity.
@@ -30,6 +30,8 @@ Up to 20 comma-separated equity symbols are accepted. Unqualified symbols resolv
 - `no_history`: no stored candles were found.
 
 A candle-quality status of `incomplete` can mean only that fewer rows exist than the requested `limit`; it does not automatically block research when at least 60 valid, fresh candles are available. The response preserves both requested-history coverage and the independent readiness decision.
+
+The `candles.intraday_gaps` array provides up to 25 diagnostic records. Each record includes `previous_candle_time` and `next_candle_time` (Unix epoch seconds), their `*_ist` ISO-8601 representations, `delta_seconds`, `estimated_missing_candles`, and `timeframe`. The aggregate `intraday_gap_count` and `estimated_missing_intraday_candles` still cover all detected gaps. `intraday_gap_details_truncated` is true when more than 25 gaps were found. These are diagnostic estimates only; they do not prove a feed outage or identify exact missing exchange bars.
 
 A symbol reported as `not_managed` may still be streamed by the dashboard's selected-chart WebSocket. Absence from the managed stream list is therefore not treated as a stream failure.
 
