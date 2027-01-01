@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from datetime import datetime
 from typing import Any
 
@@ -198,8 +199,9 @@ class KiteCliIngestionManager:
                     if thread and thread is not threading.current_thread():
                         threads.append(thread)
 
+        deadline = time.monotonic() + self.STOP_TIMEOUT_SECONDS
         for thread in threads:
-            thread.join(timeout=self.STOP_TIMEOUT_SECONDS)
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
         return {"stop_requested": requested, "symbols": self.status()["symbols"]}
 
