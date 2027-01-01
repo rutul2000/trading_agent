@@ -33,6 +33,7 @@ from .execution import paper_engine, risk_manager, portfolio_tracker
 from .scheduler import trading_scheduler
 from .routes.daily_suggestions import router as daily_suggestions_router
 from .routes.kite_cli import router as kite_cli_router
+from .routes.market_data_ingestion import router as market_data_ingestion_router
 from .routes.strategy_engines import router as strategy_engines_router
 from .routes.quantitative import router as quantitative_router
 from .routes.futures_intelligence import router as futures_intelligence_router
@@ -73,6 +74,7 @@ app = FastAPI(
 
 app.include_router(daily_suggestions_router)
 app.include_router(kite_cli_router)
+app.include_router(market_data_ingestion_router)
 app.include_router(strategy_engines_router)
 app.include_router(quantitative_router)
 app.include_router(futures_intelligence_router)
