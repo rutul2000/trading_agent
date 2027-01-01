@@ -165,7 +165,7 @@ def expiry_profile(
         "exchange_calendar": calendar,
         "previous_trading_day_candidate": prior_session,
         "expiry_date_adjustment_applied": False,
-        "holiday_adjustment": "not applied; listed expiry remains the exact verified instrument-master date",
+        "holiday_adjustment": "not applied; listed expiry must come from verified instrument master",
         "weekly_or_monthly_classification": None,
     }
 
