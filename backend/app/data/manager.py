@@ -153,9 +153,11 @@ class DataManager:
                 # Never replace a malformed historical row in its own bucket.
                 continue
             if not current or bucket > int(current["time"]):
+                opening_price = float(current["close"]) if current else price
                 candle = {
-                    "time": bucket, "open": float(current["close"]) if current else price,
-                    "high": price, "low": price, "close": price, "volume": volume_delta,
+                    "time": bucket, "open": opening_price,
+                    "high": max(opening_price, price), "low": min(opening_price, price),
+                    "close": price, "volume": volume_delta,
                 }
             else:
                 candle = {
