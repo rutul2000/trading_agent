@@ -238,6 +238,70 @@ def latest_option_analytics(
         raise HTTPException(400, str(exc))
 
 
+@router.get("/options/strategy/latest")
+def latest_options_strategy(
+    underlying: str = Query(..., min_length=1, max_length=40, pattern=r"^[A-Za-z0-9&_-]+$"),
+    expiry: str | None = Query(None, pattern=r"^\\d{4}-\\d{2}-\\d{2}$"),
+    max_gap_seconds: int = Query(900, ge=1, le=86400),
+    max_age_seconds: int = Query(120, ge=1, le=3600),
+):
+    """Build read-only OptionsEngine context from the latest comparable stored chain."""
+    from ..market_data.option_snapshots import latest_option_chain_with_oi_changes
+    from ..market_data.options_strategy import build_options_engine_input
+    from ..strategy_engines.options import OptionsEngine
+
+    try:
+        snapshot = latest_option_chain_with_oi_changes(
+            underlying, expiry, max_gap_seconds=max_gap_seconds
+        )
+        if snapshot is None:
+            raise HTTPException(404, "No persisted option-chain snapshots found for this underlying/expiry.")
+        engine_input = build_options_engine_input(snapshot, max_age_seconds=max_age_seconds)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    if not engine_input["chain_fresh"]:
+        return {
+            "status": "unusable_snapshot",
+            "reason": "Latest option-chain snapshot is stale, unverified, or lacks a valid receipt timestamp.",
+            "snapshot": {
+                "snapshot_id": engine_input["snapshot_id"],
+                "underlying": engine_input["underlying"],
+                "expiry": engine_input["expiry"],
+                "received_at": engine_input["snapshot_received_at"],
+                "age_seconds": engine_input["snapshot_age_seconds"],
+            },
+            "engine": None,
+            "engine_input": engine_input,
+            "paper_trading": True,
+            "live_execution_enabled": False,
+        }
+
+    signal = OptionsEngine().analyze(engine_input)
+    return {
+        "status": "directional_context_only",
+        "snapshot": {
+            "snapshot_id": engine_input["snapshot_id"],
+            "underlying": engine_input["underlying"],
+            "expiry": engine_input["expiry"],
+            "received_at": engine_input["snapshot_received_at"],
+            "age_seconds": engine_input["snapshot_age_seconds"],
+        },
+        "engine": {
+            "score": signal.score,
+            "confidence": signal.confidence,
+            "data_quality": signal.data_quality,
+            "evidence": list(signal.evidence),
+            "risks": list(signal.risks),
+            "metrics": dict(signal.metrics),
+        },
+        "engine_input": engine_input,
+        "contract_recommendations_enabled": False,
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
+
+
 @router.get("/history")
 async def history(
     symbol: str = Query(..., min_length=3, max_length=48),
