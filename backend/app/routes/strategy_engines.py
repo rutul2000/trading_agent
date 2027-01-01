@@ -11,6 +11,8 @@ from ..strategy_engines.validation import (
     IndianMarketCostSchedule, chronological_walk_forward_splits,
     estimate_round_trip_cost,
 )
+from ..strategy_engines.market_costs import get_nse_cost_schedule
+from ..strategy_engines.execution_simulation import simulate_next_bar_fills
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -251,6 +253,54 @@ def validation_round_trip_cost(request: ValidationRoundTripCostRequest):
             entry_price=request.entry_price,
             exit_price=request.exit_price,
             schedule=schedule,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class NSECostRegistryRequest(BaseModel):
+    product: str
+    as_of: str
+    brokerage_per_order: float = Field(default=0, ge=0)
+    brokerage_cap_per_order: float = Field(default=1, gt=0)
+    dp_charge_per_sell_order: float = Field(default=0, ge=0)
+    slippage_rate_per_side: float = Field(default=0, ge=0, le=1)
+
+
+class EventDrivenFillRequest(BaseModel):
+    bars: list[dict[str, Any]] = Field(min_length=1)
+    orders: list[dict[str, Any]] = Field(min_length=1)
+    max_participation_rate: float = Field(default=0.05, gt=0, le=0.25)
+    adverse_slippage_bps: float = Field(default=5, ge=0, le=500)
+    allow_partial_fills: bool = True
+
+
+@router.post("/validation/nse-cost-schedule")
+def validation_nse_cost_schedule(request: NSECostRegistryRequest):
+    """Resolve a date-effective, source-backed NSE statutory cost schedule."""
+    try:
+        return get_nse_cost_schedule(
+            request.product,
+            as_of=request.as_of,
+            brokerage_per_order=request.brokerage_per_order,
+            brokerage_cap_per_order=request.brokerage_cap_per_order,
+            dp_charge_per_sell_order=request.dp_charge_per_sell_order,
+            slippage_rate_per_side=request.slippage_rate_per_side,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/validation/event-driven-fills")
+def validation_event_driven_fills(request: EventDrivenFillRequest):
+    """Simulate conservative next-bar paper fills from supplied OHLCV observations."""
+    try:
+        return simulate_next_bar_fills(
+            request.bars,
+            request.orders,
+            max_participation_rate=request.max_participation_rate,
+            adverse_slippage_bps=request.adverse_slippage_bps,
+            allow_partial_fills=request.allow_partial_fills,
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
