@@ -103,13 +103,14 @@ class IndianMarketCostSchedule:
     schedule_name: str = ""
     effective_from: str = ""
     source_reference: str = ""
+    stt_buy_rate: float = 0.0
 
     def __post_init__(self) -> None:
         numeric = (
             self.brokerage_per_order, self.brokerage_cap_per_order,
             self.stt_sell_rate, self.exchange_transaction_rate,
             self.sebi_turnover_rate, self.gst_rate, self.stamp_buy_rate,
-            self.slippage_rate_per_side, self.dp_charge_per_sell_order,
+            self.slippage_rate_per_side, self.dp_charge_per_sell_order, self.stt_buy_rate,
         )
         if any(isinstance(v, bool) or not isfinite(float(v)) or v < 0 for v in numeric):
             raise ValueError("cost schedule rates and fixed charges must be finite and non-negative")
@@ -155,7 +156,7 @@ def estimate_round_trip_cost(
     brokerage = 2 * min(schedule.brokerage_per_order, schedule.brokerage_cap_per_order)
     exchange = total_turnover * schedule.exchange_transaction_rate
     sebi = total_turnover * schedule.sebi_turnover_rate
-    stt = sell_turnover * schedule.stt_sell_rate
+    stt = buy_turnover * schedule.stt_buy_rate + sell_turnover * schedule.stt_sell_rate
     stamp = buy_turnover * schedule.stamp_buy_rate
     gst = (brokerage + exchange + sebi) * schedule.gst_rate
     slippage = total_turnover * schedule.slippage_rate_per_side
@@ -185,6 +186,7 @@ def estimate_round_trip_cost(
             "effective_from": schedule.effective_from,
             "source_reference": schedule.source_reference,
             "rates_are_caller_supplied": True,
+            "stt_buy_rate": schedule.stt_buy_rate,
         },
         "limitations": [
             "Estimate only; verify rates, product classification and effective dates against official sources and broker contract notes.",
