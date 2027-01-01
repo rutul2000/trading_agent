@@ -71,7 +71,10 @@ def test_historical_futures_validation_computes_price_oi_basis_and_rollover_prox
         _snapshot(_stamp(28, 15, 0), 25200, 25201, 500, 25250, 900),
     ]
 
-    result = validate_futures_history(history, min_abs_change_pct=0.01)
+    # This deliberately spans 13 calendar days; opt into a wider observation window.
+    result = validate_futures_history(
+        history, min_abs_change_pct=0.01, max_snapshot_gap_seconds=14 * 24 * 60 * 60
+    )
 
     assert result["status"] == "ok"
     assert result["snapshot_count"] == 3
@@ -109,7 +112,7 @@ def test_expiry_observation_after_1530_is_not_used():
         _snapshot(_stamp(27), 25000, 25010, 100, 25020, 50),
         _snapshot(_stamp(28, 15, 31), 25000, 25000, 90, 25010, 60),
     ]
-    result = validate_futures_history(history)
+    result = validate_futures_history(history, max_snapshot_gap_seconds=2 * 24 * 60 * 60)
     assert result["expiry_session_basis_observations"] == []
 
 
