@@ -120,8 +120,13 @@ def compare_option_strategies(
     max_spread_pct: float = Query(2.0, gt=0, le=10),
     min_direction_score: float = Query(20.0, ge=0, le=100),
     limit: int = Query(10, ge=1, le=20),
+    theta_horizon_days: float = Query(2.0, gt=0, le=30),
+    max_theta_burn_pct: float = Query(25.0, ge=0, le=100),
+    max_iv_rank: float = Query(85.0, gt=0, le=100),
+    scenario_move_pct: float = Query(1.0, gt=0, le=25),
+    min_scenario_reward_risk: float = Query(0.25, ge=0, le=20),
 ):
-    """Compare research-only long CE/PE shortlists across stored verified expiries."""
+    """Compare long CE/PE shortlists with expiry-aware risk/reward gates."""
     from ..market_data.option_snapshots import (
         latest_option_chain_with_oi_changes,
         list_stored_option_expiries,
@@ -132,6 +137,16 @@ def compare_option_strategies(
         evaluate_options_strategy,
     )
     from ..strategy_engines.options import OptionsEngine
+
+    # Direct Python callers (including route-level tests) receive FastAPI Query
+    # parameter objects as defaults; unwrap them to their declared scalar values.
+    theta_horizon_days = getattr(theta_horizon_days, "default", theta_horizon_days)
+    max_theta_burn_pct = getattr(max_theta_burn_pct, "default", max_theta_burn_pct)
+    max_iv_rank = getattr(max_iv_rank, "default", max_iv_rank)
+    scenario_move_pct = getattr(scenario_move_pct, "default", scenario_move_pct)
+    min_scenario_reward_risk = getattr(
+        min_scenario_reward_risk, "default", min_scenario_reward_risk
+    )
 
     normalized = underlying.strip().upper()
     try:
@@ -160,6 +175,10 @@ def compare_option_strategies(
             result = evaluate_options_strategy(
                 engine_input, signal, max_spread_pct=max_spread_pct,
                 min_direction_score=min_direction_score, limit=limit,
+                theta_horizon_days=theta_horizon_days,
+                max_theta_burn_pct=max_theta_burn_pct, max_iv_rank=max_iv_rank,
+                scenario_move_pct=scenario_move_pct,
+                min_scenario_reward_risk=min_scenario_reward_risk,
             )
             per_expiry.append(result)
         comparison = compare_expiry_strategy_results(per_expiry, limit=limit)
@@ -172,7 +191,15 @@ def compare_option_strategies(
             "methodology": {
                 "directional_engine": "OptionsEngine; heuristic score and confidence are not calibrated probabilities",
                 "eligible_positions": "long CE for bullish context; long PE for bearish context",
-                "candidate_ranking": "directional alignment, absolute-delta fit, quoted spread, historical IV suitability when available",
+                "candidate_ranking": "directional alignment, delta fit, quoted spread, historical IV suitability, then expiry-aware theta/IV/scenario risk adjustment",
+                "expiry_risk_controls": {
+                    "theta_horizon_days": theta_horizon_days,
+                    "max_theta_burn_pct": max_theta_burn_pct,
+                    "max_iv_rank": max_iv_rank,
+                    "scenario_move_pct": scenario_move_pct,
+                    "min_scenario_reward_risk": min_scenario_reward_risk,
+                    "scenario_is_forecast": False,
+                },
                 "expiry_source": "distinct expiries with verified live/delayed persisted chain observations",
                 "lot_size": "not assumed in strategy ranking; use exact verified instrument metadata for lot-level payoff",
             },

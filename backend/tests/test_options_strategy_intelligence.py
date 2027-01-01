@@ -142,3 +142,72 @@ def test_multi_expiry_route_returns_research_shortlist_and_never_enables_executi
     assert result["paper_trading"] is True
     assert result["live_execution_enabled"] is False
     assert result["execution_enabled"] is False
+
+
+def test_expiry_aware_candidate_exposes_theta_breakeven_and_scenario_risk():
+    data = _engine_input()
+    candidate = data["contract_screening"]["call_candidates"][0]
+    candidate["greeks_per_unit"]["vega_per_vol_point"] = 2.0
+
+    result = evaluate_options_strategy(data, _signal())
+
+    assert result["status"] == "shortlist"
+    selected = result["candidates"][0]
+    risk = selected["expiry_aware_risk"]
+    assert risk["time_to_expiry_days"] > 0
+    assert risk["breakeven_at_expiry"] == 25180
+    assert risk["breakeven_move_pct_from_spot"] == pytest.approx(0.72)
+    assert risk["theta_burn_pct_of_premium"] == pytest.approx(4.6667, abs=0.001)
+    assert risk["vega_pnl_for_5_vol_point_contraction_per_unit"] == -10.0
+    assert risk["scenario"]["type"] == "expiry_intrinsic_value_sensitivity_not_forecast"
+    assert selected["risk_adjusted_score"] <= selected["score"]
+
+
+def test_unfavourable_theta_burden_rejects_contract():
+    data = _engine_input()
+    data["contract_screening"]["call_candidates"][0]["greeks_per_unit"]["theta_per_day"] = -30.0
+
+    result = evaluate_options_strategy(data, _signal())
+
+    assert result["status"] == "no_candidate"
+    assert result["rejected_counts"]["theta_decay_burden_above_limit"] == 1
+
+
+def test_extreme_historical_iv_rank_rejects_long_option_candidate():
+    result = evaluate_options_strategy(_engine_input(iv_rank=90), _signal())
+
+    assert result["status"] == "no_candidate"
+    assert result["rejected_counts"]["historical_iv_rank_above_limit"] == 1
+
+
+def test_weak_expiry_scenario_reward_risk_rejects_candidate():
+    result = evaluate_options_strategy(
+        _engine_input(), _signal(), scenario_move_pct=0.1,
+        min_scenario_reward_risk=0.25,
+    )
+
+    assert result["status"] == "no_candidate"
+    assert result["rejected_counts"]["expiry_scenario_reward_risk_below_limit"] == 1
+
+
+def test_expired_contract_is_rejected_even_when_snapshot_gate_is_fresh():
+    data = _engine_input()
+    data["expiry"] = "2026-12-31"
+    data["contract_screening"]["call_candidates"][0]["expiry"] = "2026-12-31"
+
+    result = evaluate_options_strategy(data, _signal())
+
+    assert result["status"] == "no_candidate"
+    assert result["rejected_counts"]["expired_or_non_positive_time_to_expiry"] == 1
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"theta_horizon_days": 0},
+    {"max_theta_burn_pct": 101},
+    {"max_iv_rank": 0},
+    {"scenario_move_pct": 26},
+    {"min_scenario_reward_risk": 21},
+])
+def test_invalid_expiry_risk_controls_are_rejected(kwargs):
+    with pytest.raises(ValueError):
+        evaluate_options_strategy(_engine_input(), _signal(), **kwargs)
