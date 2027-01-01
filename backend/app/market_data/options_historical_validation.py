@@ -274,7 +274,8 @@ def validate_historical_option_expiries(
                         "premium_markout_pct": markout_pct,
                         "markout_snapshot_id": exit_header["id"] if exit_header else None,
                         "iv_at_entry": iv,
-                        "iv_change_points": iv_change_points,\n                        "iv_comparison_observed_at": iv_observation_at,
+                        "iv_change_points": iv_change_points,
+                        "iv_comparison_observed_at": iv_observation_at,
                         "entry_theta_per_day": theta,
                         "linear_theta_run_rate_sensitivity": theta * days if theta is not None else None,
                         "calendar_days_to_expiry_cutoff": days,
@@ -298,7 +299,8 @@ def validate_historical_option_expiries(
                 },
                 "metrics": _summary(samples),
                 "by_option_type": {side: _summary(values) for side, values in sorted(by_side.items())},
-                "samples": samples[:500],\n                "samples_truncated": len(samples) > 500,
+                "samples": samples[:500],
+                "samples_truncated": len(samples) > 500,
                 "sample_policy": "each eligible stored snapshot/contract is an entry observation; repeated observations of one contract are overlapping and not statistically independent",
             })
 
