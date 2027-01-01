@@ -161,7 +161,10 @@ def validate_futures_history(
         if previous_stamp is not None:
             prior_by_expiry = {c.expiry: c for c in previous_contracts.values()}
             current_by_expiry = {c.expiry: c for c in current.values()}
-            expiries = sorted(set(prior_by_expiry) & set(current_by_expiry))
+            expiries = sorted(
+                expiry for expiry in set(prior_by_expiry) & set(current_by_expiry)
+                if prior_by_expiry[expiry].instrument_key == current_by_expiry[expiry].instrument_key
+            )
             if len(expiries) >= 2:
                 near_expiry, far_expiry = expiries[:2]
                 prior_near, current_near = prior_by_expiry[near_expiry], current_by_expiry[near_expiry]
