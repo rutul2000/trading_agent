@@ -72,6 +72,10 @@ def assess_symbol_health(
             "estimated_missing_intraday_candles": int(
                 quality.get("estimated_missing_intraday_candles", 0) or 0
             ),
+            "intraday_gaps": list(quality.get("intraday_gaps", [])),
+            "intraday_gap_details_truncated": bool(
+                quality.get("intraday_gap_details_truncated", False)
+            ),
             "warnings": list(quality.get("warnings", [])),
             "repair_performed": False,
             "synthetic_candles_created": 0,
