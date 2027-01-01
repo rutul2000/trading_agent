@@ -87,7 +87,9 @@ def test_expiry_validation_uses_only_verified_expiry_day_spot_and_reports_gross_
         first["expiry_pnl_per_unit_before_costs"] / first["entry_premium_ltp"] * 100
     )
     assert first["premium_markout_pct"] is not None
-    assert first["iv_at_entry"] is not None\n    assert first["iv_change_points"] is not None\n    assert first["iv_comparison_observed_at"] is not None
+    assert first["iv_at_entry"] is not None
+    assert first["iv_change_points"] is not None
+    assert first["iv_comparison_observed_at"] is not None
     assert first["entry_theta_per_day"] < 0
     assert result["live_execution_enabled"] is False
     assert result["execution_enabled"] is False
