@@ -29,10 +29,10 @@ def isolated_db(tmp_path, monkeypatch):
     return path
 
 
-def payload(oi=1000, ltp=10.0, stamp=None):
+def payload(oi=1000, ltp=10.0, stamp=None, expiry="2027-01-05"):
     return {
         "underlying": "NIFTY",
-        "expiry": "2027-01-05",
+        "expiry": expiry,
         "spot": 25100,
         "window_pcr": 1.2,
         "rows": [{
@@ -52,9 +52,9 @@ def payload(oi=1000, ltp=10.0, stamp=None):
     }
 
 
-def save(oi, ltp, stamp):
+def save(oi, ltp, stamp, expiry="2027-01-05"):
     normalized = normalize_kite_option_chain(
-        payload(oi, ltp),
+        payload(oi, ltp, expiry=expiry),
         received_at=stamp,
     )
     return option_snapshots.persist_option_chain_snapshot(normalized)
@@ -123,3 +123,18 @@ def test_invalid_comparison_window_rejected(isolated_db, gap):
         option_snapshots.latest_option_chain_with_oi_changes(
             "NIFTY", max_gap_seconds=gap
         )
+
+
+
+def test_list_stored_expiries_returns_only_verified_live_delayed_expiries(isolated_db):
+    now = datetime(2026, 12, 31, 5, 0, tzinfo=timezone.utc)
+    save(1000, 10.0, now, expiry="2027-01-05")
+    save(1000, 10.0, now + timedelta(minutes=1), expiry="2027-01-12")
+    expiries = option_snapshots.list_stored_option_expiries("NIFTY", limit=6)
+
+    assert expiries == ["2027-01-05", "2027-01-12"]
+
+
+def test_list_stored_expiries_validates_limit(isolated_db):
+    with pytest.raises(ValueError, match="limit"):
+        option_snapshots.list_stored_option_expiries("NIFTY", limit=0)
