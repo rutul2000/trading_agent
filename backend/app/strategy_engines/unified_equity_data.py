@@ -168,9 +168,10 @@ def assemble_stored_unified_equity(
                 }
 
     features = dict(snapshot.features)
+    invalid_storage_data = quality["status"] == "invalid_data"
     features["data_quality"] = {
         **snapshot.data_quality,
-        "freshness_ok": bool(snapshot.data_quality["freshness_ok"]),
+        "freshness_ok": bool(snapshot.data_quality["freshness_ok"]) and not invalid_storage_data,
         "feature_coverage": snapshot.data_quality["feature_coverage"],
     }
     result = analyze_unified_equity(
@@ -197,6 +198,7 @@ def assemble_stored_unified_equity(
             "intraday_gap_count": quality["intraday_gap_count"],
             "estimated_missing_intraday_candles": quality["estimated_missing_intraday_candles"],
             "warnings": quality["warnings"],
+            "invalid_storage_data_blocks_directional_signal": invalid_storage_data,
             "synthetic_candles_created": 0,
             "lookahead_policy": "Only bars whose nominal close time is not later than the request time are used; no resampling.",
         },
