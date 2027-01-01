@@ -9,6 +9,7 @@ from ..strategy_engines.features import build_feature_snapshot
 from ..strategy_engines.evaluation import performance_metrics
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
+from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
 
 from ..strategy_engines import (
     EquityEngine, FuturesEngine, MarketEngine, OptionsEngine,
@@ -161,4 +162,24 @@ def unified_equity(request: UnifiedEquityRequest):
             market_context=request.market_context,
         )
     except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+@router.get("/equity/unified/stored")
+def unified_equity_from_stored_data(
+    symbol: str,
+    timeframe: str = "5minute",
+    limit: int = 1000,
+    max_age_seconds: int = 900,
+):
+    """Assemble unified equity research from closed, independently stored candles."""
+    try:
+        return assemble_stored_unified_equity(
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+            max_age_seconds=max_age_seconds,
+        )
+    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
