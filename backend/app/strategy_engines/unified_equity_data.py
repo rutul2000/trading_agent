@@ -142,12 +142,20 @@ def assemble_stored_unified_equity(
             dates = sorted(sessions)
             current = sessions[dates[-1]] if dates else []
             previous = sessions[dates[-2]] if len(dates) >= 2 else []
+            minutes = TIMEFRAME_MINUTES[timeframe]
+            expected_session_bars = 375 // minutes if 375 % minutes == 0 else -1
+            previous_complete = bool(
+                previous and expected_session_bars > 0
+                and len(previous) == expected_session_bars
+                and datetime.fromtimestamp(int(previous[0]["time"]), IST).strftime("%H:%M") == "09:15"
+                and datetime.fromtimestamp(int(previous[-1]["time"]) + minutes * 60, IST).strftime("%H:%M") == "15:30"
+            )
             try:
                 microstructure = analyze_equity_microstructure(
                     current,
-                    timeframe_minutes=TIMEFRAME_MINUTES[timeframe],
+                    timeframe_minutes=minutes,
                     previous_session_candles=previous or None,
-                    previous_session_complete=bool(previous),
+                    previous_session_complete=previous_complete,
                 )
                 micro_status = "available"
             except ValueError as exc:
