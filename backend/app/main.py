@@ -41,6 +41,7 @@ from .routes.futures_intelligence import router as futures_intelligence_router
 from .routes.market_intelligence import router as market_intelligence_router
 from .routes.options_contracts import router as options_contracts_router
 from .strategy_engines.candle_quality import validate_candle_ohlcv
+from .strategy_engines.experiment_registry import ensure_registry_schema
 
 
 # ==================== Lifespan ====================
@@ -49,6 +50,7 @@ from .strategy_engines.candle_quality import validate_candle_ohlcv
 async def lifespan(app: FastAPI):
     # Startup
     init_db()
+    ensure_registry_schema()
     seed_demo()
     
     # Start scheduler
