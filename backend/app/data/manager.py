@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional
@@ -10,7 +11,7 @@ from typing import Callable, Optional
 from ..brokers.base import Candle, Quote, Exchange
 from ..brokers.factory import broker_factory
 from ..db import get_connection
-from ..strategy_engines.candle_quality import validate_and_deduplicate_candles
+from ..strategy_engines.candle_quality import validate_and_deduplicate_candles, validate_candle_ohlcv
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,15 @@ class DataManager:
         if not isinstance(timestamp, datetime):
             timestamp = datetime.now()
         previous = self._quote_cache.get(symbol)
-        ltp = float(raw.get("ltp") or raw.get("last_price") or 0)
+        try:
+            ltp = float(raw.get("ltp") or raw.get("last_price") or 0)
+            raw_volume = raw.get("volume")
+            volume = int(raw_volume) if raw_volume is not None else (previous.volume if previous else 0)
+            if not math.isfinite(ltp) or ltp <= 0 or volume < 0:
+                raise ValueError("invalid tick price or volume")
+        except (TypeError, ValueError, OverflowError):
+            logger.warning("Rejected malformed tick before quote-cache update for %s", symbol)
+            return
         quote = Quote(
             symbol=symbol,
             token=int(raw.get("token") or (previous.token if previous else 0)),
@@ -81,7 +90,7 @@ class DataManager:
             high=max(previous.high, ltp) if previous else ltp,
             low=min(previous.low, ltp) if previous else ltp,
             close=previous.close if previous else ltp,
-            volume=int(raw.get("volume") or (previous.volume if previous else 0)),
+            volume=volume,
             oi=raw.get("oi"),
             timestamp=timestamp,
         )
@@ -95,7 +104,13 @@ class DataManager:
 
     def _update_live_candles(self, symbol: str, price: float, cumulative_volume: int, timestamp: datetime) -> None:
         """Aggregate each incoming tick into local OHLCV bars and persist them."""
-        if price <= 0:
+        try:
+            price = float(price)
+            cumulative_volume = int(cumulative_volume)
+            if not math.isfinite(price) or price <= 0 or cumulative_volume < 0:
+                raise ValueError("invalid tick price or cumulative volume")
+        except (TypeError, ValueError, OverflowError):
+            logger.warning("Rejected invalid market tick for %s", symbol)
             return
         previous_volume = self._last_cumulative_volume.get(symbol, cumulative_volume)
         volume_delta = max(0, int(cumulative_volume) - int(previous_volume))
@@ -110,6 +125,7 @@ class DataManager:
             bucket = (epoch // seconds) * seconds
             key = (symbol, timeframe)
             current = self._live_candles.get(key)
+            invalid_persisted_time = None
             if current is None:
                 with get_connection() as con:
                     row = con.execute(
@@ -118,14 +134,30 @@ class DataManager:
                         (symbol, timeframe),
                     ).fetchone()
                 if row:
-                    current = dict(row)
-                    self._live_candles[key] = current
+                    try:
+                        current = validate_candle_ohlcv(dict(row))
+                    except (TypeError, ValueError, OverflowError):
+                        logger.error(
+                            "Ignoring malformed persisted candle while initializing live aggregation: %s %s time=%s",
+                            symbol, timeframe, row["time"],
+                        )
+                        # Do not repair or overwrite the bad historical row. Start
+                        # a new bar only when the next valid tick advances its bucket.
+                        current = None
+                        invalid_persisted_time = int(row["time"])
+                    else:
+                        self._live_candles[key] = current
             if current and bucket < int(current["time"]):
                 continue
+            if invalid_persisted_time is not None and bucket <= invalid_persisted_time:
+                # Never replace a malformed historical row in its own bucket.
+                continue
             if not current or bucket > int(current["time"]):
+                opening_price = float(current["close"]) if current else price
                 candle = {
-                    "time": bucket, "open": float(current["close"]) if current else price,
-                    "high": price, "low": price, "close": price, "volume": volume_delta,
+                    "time": bucket, "open": opening_price,
+                    "high": max(opening_price, price), "low": min(opening_price, price),
+                    "close": price, "volume": volume_delta,
                 }
             else:
                 candle = {
@@ -134,6 +166,11 @@ class DataManager:
                     "low": min(float(current["low"]), price), "close": price,
                     "volume": float(current.get("volume", 0)) + volume_delta,
                 }
+            try:
+                candle = validate_candle_ohlcv(candle)
+            except (TypeError, ValueError, OverflowError):
+                logger.error("Rejected invalid aggregated candle for %s %s bucket=%s", symbol, timeframe, bucket)
+                continue
             self._live_candles[key] = candle
             rows.append((symbol, timeframe, candle["time"], candle["open"], candle["high"],
                          candle["low"], candle["close"], candle["volume"]))

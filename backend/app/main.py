@@ -37,6 +37,7 @@ from .routes.strategy_engines import router as strategy_engines_router
 from .routes.quantitative import router as quantitative_router
 from .routes.futures_intelligence import router as futures_intelligence_router
 from .routes.market_intelligence import router as market_intelligence_router
+from .strategy_engines.candle_quality import validate_candle_ohlcv
 
 
 # ==================== Lifespan ====================
@@ -739,9 +740,17 @@ def get_candles_legacy(symbol: str = 'RELIANCE', timeframe: str = '5minute', lim
 
 @app.post('/api/candles')
 def add_candle(c: CandleIn):
+    try:
+        candle = validate_candle_ohlcv({
+            "time": c.time, "open": c.open, "high": c.high, "low": c.low,
+            "close": c.close, "volume": c.volume,
+        })
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     with get_connection() as con:
         con.execute('INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?)',
-                    (c.symbol, c.timeframe, c.time, c.open, c.high, c.low, c.close, c.volume))
+                    (c.symbol, c.timeframe, candle["time"], candle["open"], candle["high"],
+                     candle["low"], candle["close"], candle["volume"]))
     return {'ok': True}
 
 @app.post('/api/demo/advance')
@@ -749,7 +758,13 @@ def advance_demo():
     with get_connection() as con:
         last = con.execute('SELECT * FROM candles WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT 1',
                            ('RELIANCE', '5minute')).fetchone()
-        p = float(last['close'])
+        try:
+            previous = validate_candle_ohlcv(dict(last)) if last else None
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise HTTPException(status_code=409, detail="Latest demo candle is invalid; refusing to advance demo history.") from exc
+        if previous is None:
+            raise HTTPException(status_code=409, detail="No demo candle is available to advance.")
+        p = float(previous['close'])
         o = p
         c = max(1, p + random.uniform(-5, 5))
         row = ('RELIANCE', '5minute', int(last['time']) + 300, o, max(o, c) + random.random() * 2,
