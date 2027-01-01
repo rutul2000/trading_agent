@@ -128,6 +128,7 @@ def test_invalid_comparison_window_rejected(isolated_db, gap):
 
 def test_list_stored_expiries_returns_only_verified_live_delayed_expiries(isolated_db):
     now = datetime(2026, 12, 31, 5, 0, tzinfo=timezone.utc)
+    save(1000, 10.0, now - timedelta(days=2), expiry="2026-12-30")
     save(1000, 10.0, now, expiry="2027-01-05")
     save(1000, 10.0, now + timedelta(minutes=1), expiry="2027-01-12")
     expiries = option_snapshots.list_stored_option_expiries("NIFTY", limit=6)
