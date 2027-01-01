@@ -101,7 +101,7 @@ def evaluate_deflated_sharpe_ratio(
             raise ValueError("return_pct must be greater than -100 percent")
         returns.append(value - risk_free)
     if any(timestamps[i] <= timestamps[i - 1] for i in range(1, len(timestamps))):
-        raise ValueError("timestamps must be strictly increasing and unique")
+        raise ValueError("timestamps must be strictly chronological (strictly increasing and unique)")
 
     count = len(returns)
     average = mean(returns)
