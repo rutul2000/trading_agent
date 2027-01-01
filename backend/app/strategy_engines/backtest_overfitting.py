@@ -126,7 +126,7 @@ def evaluate_probability_of_backtest_overfitting(
         equal = sum(score == winner_score for score in out_scores.values())
         percentile = (lower + 0.5 * equal) / len(strategy_names)
         logit = log(percentile / (1.0 - percentile))
-        if logit <= 0:
+        if logit < 0:
             below_median += 1
         reports.append({
             "in_sample_slices": list(in_sample_slices),
