@@ -11,6 +11,7 @@ import math
 from typing import Any
 
 from .option_analytics import IST, time_to_expiry_years
+from .exchange_calendar import inspect_trading_date, previous_trading_day
 
 
 def _finite(value: Any, field: str) -> float:
@@ -120,11 +121,15 @@ def match_option_instrument(candidate: dict[str, Any], metadata_result: dict[str
     return {"status": "ok", "reason": None, "identity_checks": checks, "metadata": metadata}
 
 
-def expiry_profile(expiry: str, *, as_of: datetime | None = None) -> dict[str, Any]:
+def expiry_profile(
+    expiry: str, *, as_of: datetime | None = None,
+    exchange: str | None = None, segment: str = "FO",
+) -> dict[str, Any]:
     """Describe time remaining to the documented 15:30 IST expiry convention.
 
-    Does not label weekly/monthly or adjust expiry dates for holidays because
-    those require a versioned exchange contract calendar.
+    Does not label weekly/monthly or change the listed contract expiry. A
+    versioned exchange calendar is attached when an exact exchange/segment
+    calendar is available; otherwise calendar status remains unknown.
     """
     reference = as_of or datetime.now(IST)
     if reference.tzinfo is None or reference.utcoffset() is None:
@@ -132,6 +137,20 @@ def expiry_profile(expiry: str, *, as_of: datetime | None = None) -> dict[str, A
     expiry_date = date.fromisoformat(expiry)
     years = time_to_expiry_years(expiry_date, reference)
     seconds = years * 365.0 * 24.0 * 60.0 * 60.0
+    calendar_exchange = {"NFO": "NSE", "BFO": "BSE"}.get(
+        str(exchange or "").strip().upper(), str(exchange or "").strip().upper()
+    )
+    calendar = (
+        inspect_trading_date(calendar_exchange, expiry_date, segment=segment)
+        if calendar_exchange else {
+            "status": "unknown", "is_trading_day": None,
+            "reason": "exchange_not_supplied",
+        }
+    )
+    prior_session = None
+    if calendar.get("status") == "holiday":
+        prior_session = previous_trading_day(calendar_exchange, expiry_date, segment=segment)
+    special_session = calendar.get("status") == "special_session"
     return {
         "expiry": expiry_date.isoformat(),
         "as_of": reference.isoformat(),
@@ -140,7 +159,13 @@ def expiry_profile(expiry: str, *, as_of: datetime | None = None) -> dict[str, A
         "calendar_days_remaining": (expiry_date - reference.astimezone(IST).date()).days,
         "status": "expired" if seconds <= 0 else "expiry_day" if expiry_date == reference.astimezone(IST).date() else "upcoming",
         "cutoff_convention": "15:30 Asia/Kolkata",
-        "holiday_adjustment": "not applied; listed expiry must come from verified instrument master",
+        "cutoff_status": "special_session_timings_not_yet_published" if special_session else "model_convention",
+        "exchange": calendar_exchange or None,
+        "segment": segment,
+        "exchange_calendar": calendar,
+        "previous_trading_day_candidate": prior_session,
+        "expiry_date_adjustment_applied": False,
+        "holiday_adjustment": "not applied; listed expiry remains the exact verified instrument-master date",
         "weekly_or_monthly_classification": None,
     }
 
@@ -197,7 +222,10 @@ def calculate_expiry_payoff(
     return {
         "status": "ok", "reason": None, "underlying": joined["metadata"]["underlying"],
         "instrument_key": joined["metadata"]["instrument_key"], "expiry": joined["metadata"]["expiry"],
-        "expiry_profile": expiry_profile(joined["metadata"]["expiry"], as_of=as_of),
+        "expiry_profile": expiry_profile(
+            joined["metadata"]["expiry"], as_of=as_of,
+            exchange=joined["metadata"]["exchange"], segment="FO",
+        ),
         "strike": strike, "option_type": side, "position": position,
         "instrument_metadata": joined["metadata"],
         "per_unit": {
