@@ -23,6 +23,7 @@ from ..strategy_engines.regime_research import evaluate_regime_classification
 from ..strategy_engines.regime_performance import evaluate_regime_conditioned_performance
 from ..strategy_engines.benchmark_research import evaluate_benchmark_relative_performance
 from ..strategy_engines.oos_bootstrap import evaluate_active_return_bootstrap
+from ..strategy_engines.backtest_overfitting import evaluate_probability_of_backtest_overfitting
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -452,6 +453,27 @@ def research_active_return_bootstrap(request: ActiveReturnBootstrapRequest):
             bootstrap_samples=request.bootstrap_samples,
             confidence_level=request.confidence_level,
             seed=request.seed,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class BacktestOverfittingRequest(BaseModel):
+    observations: list[dict[str, Any]] = Field(min_length=8)
+    slices: int = Field(default=8, ge=4, le=16)
+    selection_metric: str = "sharpe"
+    max_partitions: int = Field(default=10000, ge=1, le=10000)
+
+
+@router.post("/research/backtest-overfitting")
+def research_backtest_overfitting(request: BacktestOverfittingRequest):
+    """Estimate CSCV probability of backtest overfitting from supplied trials."""
+    try:
+        return evaluate_probability_of_backtest_overfitting(
+            request.observations,
+            slices=request.slices,
+            selection_metric=request.selection_metric,
+            max_partitions=request.max_partitions,
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
