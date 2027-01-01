@@ -154,3 +154,17 @@ def test_route_exposes_read_only_historical_validation():
 def test_route_rejects_invalid_history_with_422():
     response = TestClient(app).post("/api/futures/history/validate", json={"snapshots": []})
     assert response.status_code == 422
+
+
+def test_changed_instrument_key_is_not_treated_as_same_contract_or_rollover():
+    history = [
+        _snapshot(_stamp(15), 25000, 25050, 1000, 25100, 400),
+        _snapshot(_stamp(16), 25050, 25100, 600, 25150, 800),
+    ]
+    history[1]["contracts"][0]["instrument_key"] = "NFO:NIFTY:JAN:REPLACED"
+    history[1]["contracts"][0]["provenance"]["instrument_key"] = "NFO:NIFTY:JAN:REPLACED"
+
+    result = validate_futures_history(history)
+
+    assert result["snapshots"][1]["contracts"][0]["buildup_classification"] == "unclassified"
+    assert result["rollover_observations"] == []
