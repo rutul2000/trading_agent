@@ -44,6 +44,17 @@ class KiteCliIngestionManager:
             raise ValueError("Only exchange-qualified NSE/BSE equity symbols are supported.")
         started = []
         with self._lock:
+            # Reconcile the managed set to the requested watchlist. Removed
+            # symbols are stopped; desired streams are retained without restart.
+            for existing in list(self._workers):
+                if existing not in normalized:
+                    event = self._stop_events.get(existing)
+                    if event:
+                        event.set()
+                    state = self._workers.get(existing)
+                    proc = state.get("process") if state else None
+                    if proc and proc.poll() is None:
+                        proc.terminate()
             for symbol in normalized:
                 current = self._workers.get(symbol)
                 if current and current.get("running"):
