@@ -344,3 +344,34 @@ def validation_portfolio_risk(request: PortfolioRiskRequest):
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class ProbabilityCalibrationRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    bins: int = Field(default=10, ge=2, le=50)
+    threshold: float = Field(default=0.5, gt=0, lt=1)
+
+
+class AttributionStabilityRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=2)
+    top_k: int = Field(default=10, ge=1, le=500)
+
+
+@router.post("/research/probability-calibration")
+def research_probability_calibration(request: ProbabilityCalibrationRequest):
+    """Evaluate calibration from chronological, caller-supplied out-of-fold predictions."""
+    try:
+        return evaluate_probability_calibration(
+            request.folds, bins=request.bins, threshold=request.threshold
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/research/attribution-stability")
+def research_attribution_stability(request: AttributionStabilityRequest):
+    """Compare caller-supplied feature attributions across independent folds."""
+    try:
+        return evaluate_attribution_stability(request.folds, top_k=request.top_k)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
