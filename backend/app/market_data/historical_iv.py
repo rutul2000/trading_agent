@@ -99,6 +99,13 @@ def historical_atm_iv_context(
     current_at = _parse_timestamp(snapshot["received_at"])
     if current_at is None:
         raise ValueError("snapshot received_at must be timezone-aware")
+    if not snapshot.get("verified") or snapshot.get("data_status") not in {"live", "delayed"}:
+        return {
+            "status": "unavailable", "reason": "current_snapshot_not_verified_live_or_delayed",
+            "current_atm_iv": None, "iv_rank": None, "iv_percentile": None,
+            "history_observations": 0, "minimum_observations": min_observations,
+            "model": MODEL, "quote_source": QUOTE_SOURCE,
+        }
     current = _atm_iv(float(snapshot["spot"]), str(snapshot["expiry"]),
                       str(snapshot["received_at"]), snapshot.get("contracts") or [])
     base = {
