@@ -207,6 +207,7 @@ def assemble_stored_unified_equity(
             "timeframes": timeframe_rows,
         },
         "microstructure_status": micro_status,
+        "microstructure": microstructure,
         "market_context_status": "not_supplied",
         "paper_trading": True,
         "live_execution_enabled": False,
