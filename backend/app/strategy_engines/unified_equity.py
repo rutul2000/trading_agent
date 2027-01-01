@@ -133,7 +133,14 @@ def analyze_unified_equity(
         risks.append("Bearish stock evidence conflicts with a bullish market regime; score reduced.")
 
     action = "BUY" if score >= 30 else "SELL" if score <= -30 else "HOLD"
-    if not freshness_ok or mtf_state == "conflicting" or coverage < 0.35:
+    mtf_confirmation_missing = timeframe_alignment is not None and mtf_state not in {
+        "confirmed_bullish", "confirmed_bearish"
+    }
+    if mtf_state == "conflicting":
+        risks.append("Independent timeframes conflict; final action is forced to HOLD.")
+    elif mtf_confirmation_missing:
+        risks.append("Independent multi-timeframe confirmation is unavailable; final action is forced to HOLD.")
+    if not freshness_ok or mtf_confirmation_missing or coverage < 0.35:
         action = "HOLD"
 
     price = finite_number(feature_values.get("price"))
