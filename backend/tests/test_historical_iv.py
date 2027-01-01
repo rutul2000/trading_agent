@@ -53,7 +53,7 @@ def _store(stamp, iv, *, expiry="2027-02-05", provider="zerodha_kite_cli",
                 """INSERT INTO option_contract_snapshots
                    (snapshot_id, instrument_key, strike, option_type, oi, volume, ltp, bid, ask)
                    VALUES (?, ?, ?, ?, 1000, 100, ?, ?, ?)""",
-                (sid, f"NFO:NIFTY:{expiry}:25000:{side}", side, side,
+                (sid, f"NFO:NIFTY:{expiry}:25000:{side}", strike, side,
                  price, price * 0.999, price * 1.001),
             )
     return sid
