@@ -395,3 +395,20 @@ def research_regime_classification(request: RegimeClassificationRequest):
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class RegimeConditionedPerformanceRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    regimes: list[str] = Field(min_length=2, max_length=20)
+
+
+@router.post("/research/regime-conditioned-performance")
+def research_regime_conditioned_performance(request: RegimeConditionedPerformanceRequest):
+    """Evaluate supplied strategy returns by regime across chronological OOS folds."""
+    try:
+        return evaluate_regime_conditioned_performance(
+            request.folds, regimes=request.regimes
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
