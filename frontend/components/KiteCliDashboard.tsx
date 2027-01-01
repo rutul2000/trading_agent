@@ -17,6 +17,15 @@ async function api(path: string) {
   if (!response.ok) throw new Error(body.detail || response.statusText || 'Request failed');
   return body;
 }
+async function postApi(path: string, payload: unknown) {
+  const response = await fetch(API + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload), cache: 'no-store',
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.detail || response.statusText || 'Request failed');
+  return body;
+}
 const money = (value?: number) => value == null || !Number.isFinite(Number(value)) ? '—' : Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function KiteCliDashboard() {
@@ -90,6 +99,15 @@ export default function KiteCliDashboard() {
     setNotice('');
   };
 
+  useEffect(() => {
+    if (!status?.available || !status.authenticated || !symbolsParam) return;
+    let cancelled = false;
+    postApi('/api/kite-cli/ingestion/start', { symbols: watchlist })
+      .then(() => { if (!cancelled) setNotice('Managed live ingestion active for ' + watchlist.length + ' watchlist symbols.'); })
+      .catch((error: any) => { if (!cancelled) setNotice('Multi-symbol ingestion: ' + error.message); });
+    return () => { cancelled = true; };
+  }, [status?.available, status?.authenticated, symbolsParam, watchlist]);
+
   const activeQuote = quotes[selected];
 
   return (
@@ -121,7 +139,7 @@ export default function KiteCliDashboard() {
           <div className="list-row" style={{ gap: 8, justifyContent: 'flex-start', flexWrap: 'wrap' }}>
             <input value={symbolInput} onChange={e => setSymbolInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && addSymbol()} placeholder="Add symbol e.g. RELIANCE or NSE:RELIANCE" style={{ minWidth: 260 }} />
             <button className="secondary" onClick={addSymbol}>Add to watchlist</button>
-            <span className="muted">Up to 20 symbols · quotes refreshed every 2 seconds</span>
+            <span className="muted">Up to 20 symbols · quotes refreshed every 2 seconds · candles ingested for the full watchlist</span>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0 18px' }}>
