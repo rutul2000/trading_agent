@@ -172,25 +172,33 @@ def validate_historical_option_expiries(
                 })
                 continue
             expiry_header = expiry_headers[-1]
-            expiry_contract_rows = con.execute(
-                "SELECT instrument_key, strike, option_type FROM option_contract_snapshots WHERE snapshot_id=?",
-                (expiry_header["id"],),
+            # Load all contracts for this expiry in one query. This avoids an
+            # N-snapshots x N-contracts query pattern on large stored histories.
+            contract_rows = con.execute(
+                """SELECT c.snapshot_id, c.instrument_key, c.strike, c.option_type,
+                          c.ltp, c.bid, c.ask
+                   FROM option_contract_snapshots c
+                   JOIN option_chain_snapshots s ON s.id=c.snapshot_id
+                   WHERE s.underlying=? AND s.expiry=? AND s.verified=1
+                     AND s.data_status IN ('live','delayed')
+                   ORDER BY s.received_at ASC, s.id ASC""",
+                (normalized, expiry_date),
             ).fetchall()
-            expiry_contracts = {str(row["instrument_key"]): dict(row) for row in expiry_contract_rows}
+            contracts_by_snapshot: dict[int, list[dict[str, Any]]] = defaultdict(list)
+            contracts_by_snapshot_and_key: dict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
+            for row in contract_rows:
+                item = dict(row)
+                sid = int(item.pop("snapshot_id"))
+                contracts_by_snapshot[sid].append(item)
+                contracts_by_snapshot_and_key[sid][str(item["instrument_key"])] = item
+            expiry_contracts = contracts_by_snapshot_and_key.get(int(expiry_header["id"]), {})
 
             eligible = [item for item in history if item["_stamp"] < cutoff]
             eligible = eligible[-max_entry_snapshots:]
-            contract_cache: dict[int, list[dict[str, Any]]] = {}
             samples: list[dict[str, Any]] = []
             for entry_header in eligible:
                 entry_id = int(entry_header["id"])
-                rows = con.execute(
-                    """SELECT instrument_key, strike, option_type, ltp, bid, ask
-                       FROM option_contract_snapshots WHERE snapshot_id=?""",
-                    (entry_id,),
-                ).fetchall()
-                entry_contracts = [dict(row) for row in rows]
-                contract_cache[entry_id] = entry_contracts
+                entry_contracts = contracts_by_snapshot.get(entry_id, [])
                 for contract in entry_contracts:
                     key = str(contract["instrument_key"])
                     terminal = expiry_contracts.get(key)
@@ -209,16 +217,12 @@ def validate_historical_option_expiries(
                     iv, theta = _contract_iv_and_theta(
                         contract, float(entry_header["spot"]), expiry_date, entry_header["_stamp"]
                     )
-                    later_quotes = []
-                    for later_header in history:
-                        if entry_header["_stamp"] < later_header["_stamp"] <= cutoff:
-                            later_rows = con.execute(
-                                """SELECT ltp, bid, ask FROM option_contract_snapshots
-                                   WHERE snapshot_id=? AND instrument_key=?""",
-                                (later_header["id"], key),
-                            ).fetchall()
-                            if later_rows:
-                                later_quotes.append((later_header, dict(later_rows[0])))
+                    later_quotes = [
+                        (later_header, contracts_by_snapshot_and_key.get(int(later_header["id"]), {}).get(key))
+                        for later_header in history
+                        if entry_header["_stamp"] < later_header["_stamp"] <= cutoff
+                        and key in contracts_by_snapshot_and_key.get(int(later_header["id"]), {})
+                    ]
                     markout_pct = None
                     iv_change_points = None
                     exit_header = None
