@@ -11,7 +11,7 @@ from app.strategy_engines import unified_equity_data as stored
 IST = ZoneInfo("Asia/Kolkata")
 
 
-def make_database(days=2):
+def make_database(days=2, bars_per_day=75):
     con = sqlite3.connect(":memory:")
     con.row_factory = sqlite3.Row
     con.execute("""
@@ -24,7 +24,7 @@ def make_database(days=2):
     start_date = datetime(2026, 12, 30, 9, 15, tzinfo=IST)
     for day_index in range(days):
         day = start_date + timedelta(days=day_index)
-        for index in range(75):
+        for index in range(bars_per_day):
             stamp = int((day + timedelta(minutes=5 * index)).timestamp())
             price = 100 + day_index * 2 + index * 0.03
             con.execute(
@@ -96,7 +96,7 @@ def test_stale_stored_history_forces_hold(monkeypatch):
 
 
 def test_rejects_insufficient_stored_history(monkeypatch):
-    con = make_database(days=1)
+    con = make_database(days=1, bars_per_day=40)
     patch_connection(monkeypatch, con)
     request_time = datetime(2026, 12, 31, 15, 31, tzinfo=IST)
     with pytest.raises(ValueError, match="at least 60"):
