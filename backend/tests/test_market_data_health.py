@@ -15,6 +15,8 @@ def quality(**overrides):
         "out_of_order_rows": 0,
         "intraday_gap_count": 0,
         "estimated_missing_intraday_candles": 0,
+        "intraday_gaps": [],
+        "intraday_gap_details_truncated": False,
         "warnings": ["Requested history is not fully available."],
         "repair_performed": False,
         "synthetic_candles_created": 0,
@@ -60,6 +62,27 @@ def test_stream_error_blocks_research_readiness_without_hiding_candle_quality():
     assert item["research_ready"] is False
     assert item["candles"]["invalid_candle_count"] == 0
     assert item["stream"]["last_error"] == "stream ended"
+
+
+def test_gap_details_are_preserved_in_symbol_health_response():
+    details = [{
+        "previous_candle_time": 1798785000,
+        "previous_candle_time_ist": "2027-01-01T12:00:00+05:30",
+        "next_candle_time": 1798785600,
+        "next_candle_time_ist": "2027-01-01T12:10:00+05:30",
+        "delta_seconds": 600,
+        "estimated_missing_candles": 1,
+        "timeframe": "5minute",
+    }]
+    item = assess_symbol_health(
+        "NSE:INFY",
+        quality(intraday_gap_count=1, estimated_missing_intraday_candles=1,
+                intraday_gaps=details),
+        None,
+    )
+    assert item["health_status"] == "gaps_detected"
+    assert item["candles"]["intraday_gaps"] == details
+    assert item["candles"]["intraday_gap_details_truncated"] is False
 
 
 def test_insufficient_history_and_gaps_are_distinct_blockers():
