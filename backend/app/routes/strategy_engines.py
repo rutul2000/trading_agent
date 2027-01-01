@@ -37,6 +37,7 @@ class EquityMicrostructureRequest(BaseModel):
     volume_profile_bins: int = Field(default=24, ge=5, le=100)
     value_area_fraction: float = Field(default=0.70, ge=0.5, le=0.9)
     breakout_lookback: int = Field(default=20, ge=5, le=100)
+    orb_confirmation_bars: int = Field(default=2, ge=1, le=5)
 
 
 class PerformanceMetricsRequest(BaseModel):
@@ -130,6 +131,7 @@ def equity_microstructure(request: EquityMicrostructureRequest):
             volume_profile_bins=request.volume_profile_bins,
             value_area_fraction=request.value_area_fraction,
             breakout_lookback=request.breakout_lookback,
+            orb_confirmation_bars=request.orb_confirmation_bars,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
