@@ -131,3 +131,25 @@ The diagnostic computes the selected return series' unannualized Sharpe, sample-
 Returns and the risk-free rate are percentage points per observation and must use the same period convention. The Sharpe is not annualized; observations should be equally spaced. The reported normal-approximation value is conditional on the selected return sample, trial registry, and effective independent trial count. It is not a p-value, probability of future profit, proof of skill, or trading recommendation.
 
 The registry is supplied with each request and is not persisted as a central experiment ledger. A durable, append-only trial registry with parameter fingerprints and provenance remains a separate governance capability; do not imply that this stateless endpoint provides permanent experiment tracking. DSR does not replace PBO/CSCV, chronological walk-forward evaluation, fold-aware uncertainty analysis, or a final untouched holdout. Returns should be net of intended costs, taxes, slippage, sizing and fill assumptions. Paper trading remains enabled; live execution remains disabled.
+
+
+## Durable experiment and trial registry
+
+The registry provides an append-only audit trail for strategy research:
+
+- `POST /api/strategy-engines/research/experiments` creates an experiment container with an objective and metadata.
+- `GET /api/strategy-engines/research/experiments` lists recent experiment containers.
+- `GET /api/strategy-engines/research/experiments/{experiment_id}` returns its trial identities.
+- `POST /api/strategy-engines/research/experiments/{experiment_id}/trials` registers a strategy trial.
+- `GET /api/strategy-engines/research/trials/{trial_id}` returns the immutable definition and full status-event history.
+- `POST /api/strategy-engines/research/trials/{trial_id}/events` appends a lifecycle event.
+- `POST /api/strategy-engines/research/experiments/{experiment_id}/evaluations` stores a caller-computed diagnostic report snapshot and the trial IDs it covers.
+- `GET /api/strategy-engines/research/experiments/{experiment_id}/governance` reports trial status, diagnostic coverage and governance completeness.
+
+Each trial fingerprint is SHA-256 over canonical JSON containing strategy key/version, parameters, instrument/timeframe universe, data provenance and code revision. JSON keys are sorted and non-finite numbers are rejected. Re-registering the same fingerprint in the same experiment is idempotent; changing any fingerprinted input creates a distinct trial.
+
+Experiment definitions, trial definitions, lifecycle events and evaluation snapshots are protected by SQLite triggers that reject updates and deletes. Status changes are represented only by new events. Allowed lifecycle transitions are registered → running → completed → selected, with rejected/discarded terminal paths; only one trial may be selected within an experiment at a time. A selected trial can be moved to discarded before another is selected.
+
+Evaluation snapshots are append-only and support walk-forward, benchmark-relative, active-return bootstrap, CSCV/PBO and Deflated Sharpe diagnostics. The registry does not automatically run these calculations: callers attach the already-computed report and explicitly identify the trial IDs it covers. The governance endpoint checks that PBO and DSR snapshots cover the full registered trial universe, and that walk-forward, benchmark and bootstrap snapshots include the selected trial. It also requires exactly one selected trial and no trials left registered/running.
+
+The governance readiness flag is a completeness checklist only. It does not independently validate report mathematics, authenticate code/data provenance, prove that every attempted variant was registered, rank strategies, approve deployment, or predict profitability. The stateless diagnostic endpoints remain available and are not automatically persisted. No market-data fetching, model fitting, strategy optimization, source-data mutation, broker writes or live execution are performed by the registry. Paper trading remains enabled and live execution remains disabled.
