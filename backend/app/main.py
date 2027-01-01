@@ -33,6 +33,7 @@ from .execution import paper_engine, risk_manager, portfolio_tracker
 from .scheduler import trading_scheduler
 from .routes.daily_suggestions import router as daily_suggestions_router
 from .routes.kite_cli import router as kite_cli_router
+from .data.kite_cli_ingestion import kite_cli_ingestion
 from .routes.market_data_ingestion import router as market_data_ingestion_router
 from .routes.strategy_engines import router as strategy_engines_router
 from .routes.quantitative import router as quantitative_router
@@ -59,7 +60,8 @@ async def lifespan(app: FastAPI):
     
     yield
     
-    # Shutdown
+    # Shutdown managed CLI child processes before stopping shared data services.
+    kite_cli_ingestion.stop()
     trading_scheduler.stop()
     await data_manager.stop()
     main_loop = None
