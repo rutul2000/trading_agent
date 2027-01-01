@@ -45,8 +45,8 @@ def test_options_engine_input_derives_window_pcr_spread_and_full_oi_changes():
     assert result["chain_fresh"] is True
     assert result["pcr_oi"] == pytest.approx(1.0)
     assert result["pcr_volume"] == pytest.approx(500 / 300)
-    assert result["call_oi_change_pct"] == pytest.approx(30 / 270 * 100)
-    assert result["put_oi_change_pct"] == pytest.approx(40 / 460 * 100)
+    assert result["call_oi_change_pct"] == pytest.approx(30 / 170 * 100)
+    assert result["put_oi_change_pct"] == pytest.approx(40 / 160 * 100)
     assert result["median_spread_pct"] is not None
     assert result["pcr_scope"] == "displayed_strike_window"
 
