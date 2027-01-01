@@ -21,6 +21,7 @@ from ..strategy_engines.ml_research import (
 )
 from ..strategy_engines.regime_research import evaluate_regime_classification
 from ..strategy_engines.regime_performance import evaluate_regime_conditioned_performance
+from ..strategy_engines.benchmark_research import evaluate_benchmark_relative_performance
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
@@ -411,6 +412,22 @@ def research_regime_conditioned_performance(request: RegimeConditionedPerformanc
     try:
         return evaluate_regime_conditioned_performance(
             request.folds, regimes=request.regimes
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class BenchmarkRelativePerformanceRequest(BaseModel):
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+
+
+@router.post("/research/benchmark-relative-performance")
+def research_benchmark_relative_performance(request: BenchmarkRelativePerformanceRequest):
+    """Compare paired strategy and benchmark returns across chronological OOS folds."""
+    try:
+        return evaluate_benchmark_relative_performance(
+            request.folds, periods_per_year=request.periods_per_year
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
