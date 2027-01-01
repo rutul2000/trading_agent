@@ -75,3 +75,14 @@ def test_unified_equity_route_is_read_only():
     assert result["action"] == "BUY"
     assert result["live_execution_enabled"] is False
     assert result["orders_placed"] is False
+
+
+
+def test_unified_equity_requires_confirmed_independent_timeframes_when_supplied():
+    payload = bullish_inputs()
+    payload["timeframe_alignment"] = {
+        "state": "insufficient_timeframes", "available_timeframe_count": 1,
+    }
+    result = analyze_unified_equity(**payload)
+    assert result["action"] == "HOLD"
+    assert any("multi-timeframe confirmation is unavailable" in risk.lower() for risk in result["risks"])
