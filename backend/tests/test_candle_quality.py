@@ -32,6 +32,16 @@ def test_quality_reports_intraday_gaps_without_counting_overnight_gaps():
     )
     assert result["intraday_gap_count"] == 2
     assert result["estimated_missing_intraday_candles"] >= 2
+    assert len(result["intraday_gaps"]) == 2
+    first_gap = result["intraday_gaps"][0]
+    assert first_gap["previous_candle_time"] == epoch(10, 5)
+    assert first_gap["next_candle_time"] == epoch(10, 20)
+    assert first_gap["delta_seconds"] == 15 * 60
+    assert first_gap["estimated_missing_candles"] == 2
+    assert first_gap["timeframe"] == "5minute"
+    assert first_gap["previous_candle_time_ist"].endswith("+05:30")
+    assert first_gap["next_candle_time_ist"].endswith("+05:30")
+    assert result["intraday_gap_details_truncated"] is False
     assert result["repair_performed"] is False
     assert result["synthetic_candles_created"] == 0
 
