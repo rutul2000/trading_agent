@@ -19,6 +19,8 @@ from ..strategy_engines.research_evaluation import (
 from ..strategy_engines.ml_research import (
     evaluate_probability_calibration, evaluate_attribution_stability,
 )
+from ..strategy_engines.regime_research import evaluate_regime_classification
+from ..strategy_engines.regime_performance import evaluate_regime_conditioned_performance
 from ..strategy_engines.equity_microstructure import analyze_equity_microstructure
 from ..strategy_engines.unified_equity import analyze_unified_equity
 from ..strategy_engines.unified_equity_data import assemble_stored_unified_equity
