@@ -109,6 +109,7 @@ def analyze_candle_quality(
     interval = TIMEFRAME_SECONDS.get(timeframe)
     missing_candles = 0
     gap_count = 0
+    gap_details: list[dict[str, Any]] = []
     if interval:
         for left, right in zip(unique_timestamps, unique_timestamps[1:]):
             left_dt = datetime.fromtimestamp(left, IST)
@@ -125,6 +126,15 @@ def analyze_candle_quality(
                 absent = max(1, int(round(delta / interval)) - 1)
                 missing_candles += absent
                 gap_count += 1
+                gap_details.append({
+                    "previous_candle_time": left,
+                    "previous_candle_time_ist": left_dt.isoformat(),
+                    "next_candle_time": right,
+                    "next_candle_time_ist": right_dt.isoformat(),
+                    "delta_seconds": delta,
+                    "estimated_missing_candles": absent,
+                    "timeframe": timeframe,
+                })
 
     latest = max(unique_timestamps) if unique_timestamps else None
     age_hours = max(0.0, (now_value - latest) / 3600.0) if latest else None
@@ -161,6 +171,9 @@ def analyze_candle_quality(
         "invalid_candles": invalid_rows[:25],
         "intraday_gap_count": gap_count,
         "estimated_missing_intraday_candles": missing_candles,
+        # Bound response size while retaining the full aggregate gap count.
+        "intraday_gaps": gap_details[:25],
+        "intraday_gap_details_truncated": gap_count > 25,
         "latest_candle_time": latest,
         "latest_candle_age_hours": round(age_hours, 2) if age_hours is not None else None,
         "max_age_hours": float(max_age_hours),
