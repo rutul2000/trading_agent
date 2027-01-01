@@ -174,3 +174,47 @@ def test_expired_contract_is_reported_without_payoff_recommendation():
     profile = expiry_profile("2026-12-31", as_of=datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc))
     assert profile["status"] == "expired"
     assert profile["time_to_expiry_years_act_365"] < 0
+
+
+
+def test_expiry_profile_attaches_nse_fo_calendar_without_rewriting_listed_expiry():
+    from app.market_data.option_payoff import expiry_profile
+
+    profile = expiry_profile(
+        "2027-03-26",
+        as_of=datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc),
+        exchange="NFO",
+    )
+    assert profile["exchange"] == "NSE"
+    assert profile["exchange_calendar"]["status"] == "holiday"
+    assert profile["exchange_calendar"]["is_trading_day"] is False
+    assert profile["previous_trading_day_candidate"]["date"] == "2027-03-25"
+    assert profile["expiry"] == "2027-03-26"
+    assert profile["expiry_date_adjustment_applied"] is False
+
+
+def test_expiry_profile_does_not_reuse_nse_calendar_for_bse():
+    from app.market_data.option_payoff import expiry_profile
+
+    profile = expiry_profile(
+        "2027-03-26",
+        as_of=datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc),
+        exchange="BFO",
+    )
+    assert profile["exchange"] == "BSE"
+    assert profile["exchange_calendar"]["status"] == "unknown"
+    assert profile["exchange_calendar"]["is_trading_day"] is None
+    assert profile["previous_trading_day_candidate"] is None
+
+
+def test_expiry_profile_flags_muhurat_session_cutoff_as_unverified():
+    from app.market_data.option_payoff import expiry_profile
+
+    profile = expiry_profile(
+        "2027-10-29",
+        as_of=datetime(2027, 10, 1, 10, 0, tzinfo=timezone.utc),
+        exchange="NFO",
+    )
+    assert profile["exchange_calendar"]["status"] == "special_session"
+    assert profile["cutoff_status"] == "special_session_timings_not_yet_published"
+    assert profile["expiry_date_adjustment_applied"] is False
