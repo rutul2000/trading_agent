@@ -169,3 +169,16 @@ def analyze_candle_quality(
         "repair_performed": False,
         "synthetic_candles_created": 0,
     }
+
+
+
+def validate_candle_ohlcv(candle: dict[str, Any]) -> dict[str, Any]:
+    """Validate one normalized candle and return numeric OHLCV values.
+
+    Raises ValueError for malformed timestamps, non-finite values, invalid
+    prices/volume, or an inconsistent OHLC range. This never mutates storage.
+    """
+    normalized, stats = validate_and_deduplicate_candles([candle])
+    if stats["rejected"] or not normalized:
+        raise ValueError("Candle failed OHLCV integrity validation")
+    return normalized[0]

@@ -88,3 +88,36 @@ def test_ingestion_validator_rejects_bad_rows_and_deduplicates_by_timestamp():
     assert [item["time"] for item in accepted] == [epoch(10, 0), epoch(10, 5)]
     assert accepted[0]["open"] == 102
     assert stats == {"received": 5, "accepted": 2, "rejected": 2, "duplicates": 1}
+
+
+def test_single_candle_validator_accepts_valid_rows_for_multiple_symbols():
+    from app.strategy_engines.candle_quality import validate_candle_ohlcv
+
+    # Prices intentionally span different NSE equity price scales.
+    for symbol, price in (("INFY", 1842.5), ("TCS", 4120.0), ("HDFCBANK", 1765.25)):
+        accepted = validate_candle_ohlcv(candle(epoch(10, 20), price=price))
+        assert accepted["close"] == price + 1
+        assert accepted["time"] == epoch(10, 20)
+
+
+def test_single_candle_validator_rejects_known_reliance_anomaly_and_other_bad_rows():
+    import math
+    import pytest
+    from app.strategy_engines.candle_quality import validate_candle_ohlcv
+
+    malformed = [
+        # Observed pattern: open below low while H/L/C are clustered together.
+        {"time": epoch(10, 20), "open": 1214.6, "high": 1226.8,
+         "low": 1225.5, "close": 1225.7, "volume": 21207},
+        # Another symbol: high does not contain the open.
+        {"time": epoch(10, 25), "open": 1845, "high": 1840,
+         "low": 1838, "close": 1839, "volume": 5000},
+        # Non-finite quote and negative volume must never enter storage.
+        {"time": epoch(10, 30), "open": math.nan, "high": 100,
+         "low": 99, "close": 100, "volume": 100},
+        {"time": epoch(10, 35), "open": 100, "high": 102,
+         "low": 99, "close": 101, "volume": -1},
+    ]
+    for row in malformed:
+        with pytest.raises(ValueError, match="OHLCV integrity"):
+            validate_candle_ohlcv(row)
