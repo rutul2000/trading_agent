@@ -1,7 +1,7 @@
 """Build conservative OptionsEngine inputs from persisted, verified chain snapshots.
 
-Only metrics directly supported by the displayed option-chain window are derived.
-Missing history, IV rank, lot size and exchange timestamps remain unavailable.
+Historical ATM IV context is derived only from provenance-matched, earlier
+stored observations. Missing history, lot size and exchange timestamps remain unavailable.
 """
 from __future__ import annotations
 
@@ -95,6 +95,9 @@ def build_options_engine_input(
             return None
         return bucket["oi_change"] / bucket["baseline_oi"] * 100.0
 
+    from .historical_iv import historical_atm_iv_context
+    iv_context = historical_atm_iv_context(snapshot)
+
     return {
         "underlying": snapshot.get("underlying"),
         "expiry": snapshot.get("expiry"),
@@ -104,7 +107,9 @@ def build_options_engine_input(
         "call_oi_change_pct": oi_change_pct(call),
         "put_oi_change_pct": oi_change_pct(put),
         "median_spread_pct": median(spreads) if spreads else None,
-        "iv_rank": None,
+        "iv_rank": iv_context.get("iv_rank"),
+        "iv_percentile": iv_context.get("iv_percentile"),
+        "historical_iv": iv_context,
         "chain_fresh": freshness_ok,
         "contract_candidates": [],
         "snapshot_id": snapshot.get("snapshot_id"),
@@ -121,7 +126,7 @@ def build_options_engine_input(
         "limitations": [
             "PCR and spread statistics cover only strikes present in the captured chain window.",
             "OI-change percentages are emitted only when every displayed contract on that side has a comparable prior snapshot.",
-            "IV rank is unavailable because a sufficiently long, comparable historical IV series is not persisted.",
+            "Historical ATM IV rank/percentile remain unavailable until enough verified, comparable prior midpoint observations exist." if iv_context.get("status") != "ok" else "Historical ATM IV uses prior verified snapshots only; it is expiry-specific and model-assumption dependent.",
             "Contract candidates are withheld because verified lot-size and exchange instrument-master enrichment are not yet joined.",
             "Kite CLI chain freshness uses local receipt time because the provider snapshot has no exchange timestamp.",
         ],
