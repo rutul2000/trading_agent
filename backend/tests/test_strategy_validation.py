@@ -54,7 +54,7 @@ def test_walk_forward_rejects_insufficient_history():
 def sample_schedule(**overrides):
     values = dict(
         brokerage_per_order=20, brokerage_cap_per_order=20,
-        stt_sell_rate=0.00025, exchange_transaction_rate=0.0003,
+        stt_sell_rate=0.00025, exchange_transaction_rate=0.0003, stt_buy_rate=0,
         sebi_turnover_rate=0.000001, gst_rate=0.18, stamp_buy_rate=0.00003,
         slippage_rate_per_side=0.0005, dp_charge_per_sell_order=0,
         schedule_name="test-only", effective_from="2026-01-01",
@@ -107,3 +107,84 @@ def test_brokerage_is_capped_per_order():
         side="BUY", quantity=1, entry_price=100, exit_price=105, schedule=schedule,
     )
     assert result["charges"]["brokerage"] == 40
+
+
+from app.strategy_engines.market_costs import get_nse_cost_schedule
+from app.strategy_engines.execution_simulation import simulate_next_bar_fills
+
+
+@pytest.mark.parametrize(("product", "stt_buy", "stt_sell", "stamp", "exchange"), [
+    ("equity_delivery", 0.001, 0.001, 0.00015, 0.000030699),
+    ("equity_intraday", 0.0, 0.00025, 0.00003, 0.000030699),
+    ("equity_futures", 0.0, 0.0005, 0.00002, 0.000018299),
+    ("equity_options", 0.0, 0.0015, 0.00003, 0.000355299),
+])
+def test_nse_registry_resolves_product_specific_rates(product, stt_buy, stt_sell, stamp, exchange):
+    result = get_nse_cost_schedule(product, as_of="2027-01-01")
+    schedule = result["schedule"]
+    assert schedule["stt_buy_rate"] == stt_buy
+    assert schedule["stt_sell_rate"] == stt_sell
+    assert schedule["stamp_buy_rate"] == stamp
+    assert schedule["exchange_transaction_rate"] == exchange
+    assert result["effective_from"] == "2026-04-01"
+    assert result["sources"]["stt"].startswith("https://www.nseindia.com/")
+
+
+def test_nse_registry_rejects_unsupported_product_and_unverified_earlier_date():
+    with pytest.raises(ValueError, match="unsupported"):
+        get_nse_cost_schedule("currency_options", as_of="2027-01-01")
+    with pytest.raises(ValueError, match="no complete verified"):
+        get_nse_cost_schedule("equity_delivery", as_of="2026-03-31")
+
+
+def test_delivery_schedule_applies_stt_on_both_legs():
+    registered = get_nse_cost_schedule("equity_delivery", as_of="2027-01-01")
+    schedule = IndianMarketCostSchedule(**registered["schedule"])
+    result = estimate_round_trip_cost(
+        side="BUY", quantity=10, entry_price=100, exit_price=110, schedule=schedule,
+    )
+    assert result["charges"]["stt"] == pytest.approx(2.1)
+
+
+def _bar(timestamp, open_, high, low, close, volume):
+    return {"timestamp": timestamp, "open": open_, "high": high, "low": low,
+            "close": close, "volume": volume}
+
+
+def test_market_order_fills_only_on_next_bar_with_adverse_slippage():
+    bars = [
+        _bar("2026-01-01T09:15:00+05:30", 100, 102, 99, 101, 1000),
+        _bar("2026-01-01T09:20:00+05:30", 103, 104, 102, 103, 1000),
+    ]
+    result = simulate_next_bar_fills(bars, [{
+        "order_id": "m1", "submitted_at": "2026-01-01T09:15:00+05:30",
+        "side": "BUY", "quantity": 10, "order_type": "MARKET",
+    }], max_participation_rate=0.05, adverse_slippage_bps=10)
+    assert result["fills"][0]["timestamp"] == bars[1]["timestamp"]
+    assert result["fills"][0]["price"] == pytest.approx(103.103)
+    assert result["orders"][0]["status"] == "FILLED"
+
+
+def test_stop_market_gap_fills_at_worse_open_and_partial_volume_cap():
+    bars = [
+        _bar("2026-01-01T09:15:00+05:30", 100, 101, 99, 100, 100),
+        _bar("2026-01-01T09:20:00+05:30", 106, 108, 105, 107, 20),
+        _bar("2026-01-01T09:25:00+05:30", 107, 109, 106, 108, 20),
+    ]
+    result = simulate_next_bar_fills(bars, [{
+        "order_id": "s1", "submitted_at": "2026-01-01T09:15:00+05:30",
+        "side": "BUY", "quantity": 3, "order_type": "STOP_MARKET",
+        "stop_price": 104, "max_wait_bars": 2,
+    }], max_participation_rate=0.05, adverse_slippage_bps=0)
+    assert [f["quantity"] for f in result["fills"]] == [1, 1]
+    assert [f["price"] for f in result["fills"]] == [106, 107]
+    assert result["orders"][0]["unfilled_quantity"] == 1
+    assert result["orders"][0]["status"] == "EXPIRED"
+
+
+def test_simulator_rejects_naive_or_nonchronological_bars():
+    with pytest.raises(ValueError):
+        simulate_next_bar_fills([
+            _bar("2026-01-01T09:15:00", 100, 101, 99, 100, 100),
+        ], [{"order_id": "m", "submitted_at": "2026-01-01T09:14:00+05:30",
+             "side": "BUY", "quantity": 1}])
