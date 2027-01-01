@@ -138,6 +138,16 @@ def compare_option_strategies(
     )
     from ..strategy_engines.options import OptionsEngine
 
+    # Direct Python callers (including route-level tests) receive FastAPI Query
+    # parameter objects as defaults; unwrap them to their declared scalar values.
+    theta_horizon_days = getattr(theta_horizon_days, "default", theta_horizon_days)
+    max_theta_burn_pct = getattr(max_theta_burn_pct, "default", max_theta_burn_pct)
+    max_iv_rank = getattr(max_iv_rank, "default", max_iv_rank)
+    scenario_move_pct = getattr(scenario_move_pct, "default", scenario_move_pct)
+    min_scenario_reward_risk = getattr(
+        min_scenario_reward_risk, "default", min_scenario_reward_risk
+    )
+
     normalized = underlying.strip().upper()
     try:
         expiries = list_stored_option_expiries(normalized, limit=max_expiries)
