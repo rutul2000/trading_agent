@@ -108,3 +108,37 @@ def test_expiry_comparison_ranks_candidates_but_discloses_cross_expiry_limitatio
 def test_invalid_strategy_thresholds_are_rejected(kwargs):
     with pytest.raises(ValueError):
         evaluate_options_strategy(_engine_input(), _signal(), **kwargs)
+
+
+
+def test_multi_expiry_route_returns_research_shortlist_and_never_enables_execution(monkeypatch):
+    from app.market_data import option_snapshots, options_strategy
+    from app.routes.options_contracts import compare_option_strategies
+    from app.strategy_engines.options import OptionsEngine
+
+    engine_input = _engine_input()
+    monkeypatch.setattr(option_snapshots, "list_stored_option_expiries",
+                        lambda underlying, limit: ["2027-01-29", "2027-02-05"])
+    monkeypatch.setattr(option_snapshots, "latest_option_chain_with_oi_changes",
+                        lambda underlying, expiry, max_gap_seconds: {"expiry": expiry})
+    monkeypatch.setattr(options_strategy, "build_options_engine_input",
+                        lambda snapshot, max_age_seconds: {
+                            **engine_input, "expiry": snapshot["expiry"],
+                            "contract_screening": {
+                                **engine_input["contract_screening"],
+                                "call_candidates": [{
+                                    **engine_input["contract_screening"]["call_candidates"][0],
+                                    "expiry": snapshot["expiry"],
+                                }],
+                            },
+                        })
+    monkeypatch.setattr(OptionsEngine, "analyze", lambda self, data: _signal())
+
+    result = compare_option_strategies("NIFTY", 6, 900, 120, 2.0, 20.0, 10)
+
+    assert result["status"] == "shortlist"
+    assert len(result["expiry_results"]) == 2
+    assert len(result["comparison"]["candidates"]) == 2
+    assert result["paper_trading"] is True
+    assert result["live_execution_enabled"] is False
+    assert result["execution_enabled"] is False
