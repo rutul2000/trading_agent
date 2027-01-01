@@ -207,6 +207,7 @@ class ValidationCostScheduleRequest(BaseModel):
     brokerage_per_order: float = Field(ge=0)
     brokerage_cap_per_order: float = Field(gt=0)
     stt_sell_rate: float = Field(ge=0, le=1)
+    stt_buy_rate: float = Field(default=0, ge=0, le=1)
     exchange_transaction_rate: float = Field(ge=0, le=1)
     sebi_turnover_rate: float = Field(ge=0, le=1)
     gst_rate: float = Field(ge=0, le=1)
