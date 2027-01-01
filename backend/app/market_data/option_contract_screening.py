@@ -7,6 +7,7 @@ orders. All prices and payoff figures are per underlying unit.
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from typing import Any
 
 from .option_analytics import calculate_greeks, implied_volatility, time_to_expiry_years
@@ -29,8 +30,8 @@ def screen_option_contracts(
     """Return transparent CE/PE shortlists only from a fresh verified chain."""
     if not 1 <= max_age_seconds <= 3600:
         raise ValueError("max_age_seconds must be between 1 and 3600")
-    if max_spread_pct < 0 or min_open_interest < 0 or min_volume < 0:
-        raise ValueError("screening thresholds must be non-negative")
+    if not math.isfinite(float(max_spread_pct)) or max_spread_pct < 0 or min_open_interest < 0 or min_volume < 0:
+        raise ValueError("screening thresholds must be finite and non-negative")
     if not 0 <= delta_min < delta_max <= 1:
         raise ValueError("delta bounds must satisfy 0 <= min < max <= 1")
     if not 1 <= limit_per_side <= 20:
@@ -79,7 +80,8 @@ def screen_option_contracts(
         except (KeyError, TypeError, ValueError):
             rejected["invalid_quote"] += 1
             continue
-        if strike <= 0 or bid <= 0 or ask < bid or oi < 0 or volume < 0:
+        if (not all(math.isfinite(value) for value in (strike, bid, ask))
+                or strike <= 0 or bid <= 0 or ask < bid or oi < 0 or volume < 0):
             rejected["invalid_quote"] += 1
             continue
         midpoint = (bid + ask) / 2.0
@@ -93,13 +95,21 @@ def screen_option_contracts(
         if oi < min_open_interest or volume < min_volume:
             rejected["insufficient_oi_or_volume"] += 1
             continue
-        solved = implied_volatility(midpoint, spot, strike, time_years,
-                                    risk_free_rate, side, dividend_yield)
+        try:
+            solved = implied_volatility(midpoint, spot, strike, time_years,
+                                        risk_free_rate, side, dividend_yield)
+        except ValueError:
+            rejected["iv_or_delta_unavailable"] += 1
+            continue
         if solved.get("iv") is None:
             rejected["iv_or_delta_unavailable"] += 1
             continue
-        greeks = calculate_greeks(spot, strike, time_years, risk_free_rate,
-                                  float(solved["iv"]), side, dividend_yield)
+        try:
+            greeks = calculate_greeks(spot, strike, time_years, risk_free_rate,
+                                      float(solved["iv"]), side, dividend_yield)
+        except (TypeError, ValueError):
+            rejected["iv_or_delta_unavailable"] += 1
+            continue
         abs_delta = abs(float(greeks["delta"]))
         if not delta_min <= abs_delta <= delta_max:
             rejected["delta_outside_range"] += 1
