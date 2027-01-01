@@ -55,3 +55,16 @@ For meaningful comparison, use a consistent attribution method, model output, fe
 These metrics are intended to support a later regime-aware ML workflow, not to activate one automatically. Do not describe heuristic confidence as probability. Do not deploy or rank a model solely on pooled calibration or feature attribution: combine untouched holdout performance, net-of-cost expectancy, drawdown, regime robustness, sample size and uncertainty.
 
 Paper trading remains enabled; live execution remains disabled. All endpoints are read-only.
+
+
+## Out-of-fold regime classification
+
+Endpoint: `POST /api/strategy-engines/research/regime-classification`
+
+This read-only diagnostic evaluates caller-supplied predicted regime labels against caller-defined reference labels across chronological, non-overlapping folds. The request supplies an explicit regime universe (for example, `bull_trend`, `bear_trend`, `range`) and folds containing timestamped observations with `actual_regime` and `predicted_regime`.
+
+Reported metrics include per-fold and pooled confusion matrices, accuracy, balanced accuracy, macro F1, per-regime precision/recall/F1 and support, actual/predicted regime distributions, and transition detection precision/recall/F1/agreement. Transition metrics reset at fold boundaries; no artificial transition is counted between separate folds. The explicit regime universe keeps absent classes visible rather than silently dropping them.
+
+The endpoint does not define the ground-truth regime taxonomy, infer labels from returns/VIX/indicators, fit or select a classifier, tune thresholds, or access market data. The reference labeling policy must be specified independently and applied consistently. Any upstream regime labels and model predictions must be generated without using the evaluated fold's future information. This endpoint cannot prove that upstream training or label construction is leakage-free.
+
+Transition detection is descriptive: it does not measure economic costs of delayed detection, regime-specific strategy returns, or whether a regime-conditioned trading policy is profitable. Inspect fold-level metrics and class support; pooled metrics can conceal rare regimes and temporal degradation.
