@@ -73,7 +73,15 @@ class DataManager:
         if not isinstance(timestamp, datetime):
             timestamp = datetime.now()
         previous = self._quote_cache.get(symbol)
-        ltp = float(raw.get("ltp") or raw.get("last_price") or 0)
+        try:
+            ltp = float(raw.get("ltp") or raw.get("last_price") or 0)
+            raw_volume = raw.get("volume")
+            volume = int(raw_volume) if raw_volume is not None else (previous.volume if previous else 0)
+            if not math.isfinite(ltp) or ltp <= 0 or volume < 0:
+                raise ValueError("invalid tick price or volume")
+        except (TypeError, ValueError, OverflowError):
+            logger.warning("Rejected malformed tick before quote-cache update for %s", symbol)
+            return
         quote = Quote(
             symbol=symbol,
             token=int(raw.get("token") or (previous.token if previous else 0)),
@@ -82,7 +90,7 @@ class DataManager:
             high=max(previous.high, ltp) if previous else ltp,
             low=min(previous.low, ltp) if previous else ltp,
             close=previous.close if previous else ltp,
-            volume=int(raw.get("volume") or (previous.volume if previous else 0)),
+            volume=volume,
             oi=raw.get("oi"),
             timestamp=timestamp,
         )
