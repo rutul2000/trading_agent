@@ -1,0 +1,203 @@
+"""Verified Kite instrument-master enrichment and expiry payoff analytics.
+
+All payoff calculations are deterministic expiry scenarios, before costs and
+settlement/tax effects. Lot-level values are withheld unless an exact contract
+match is joined to a fresh, non-stale Kite instrument master record.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+import math
+from typing import Any
+
+
+def _finite(value: Any, field: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be finite numeric")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be finite numeric") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{field} must be finite numeric")
+    return number
+
+
+def normalize_option_instrument_metadata(
+    record: dict[str, Any],
+    cache_info: dict[str, Any],
+    *,
+    as_of: datetime | None = None,
+    max_age_seconds: int = 36 * 60 * 60,
+) -> dict[str, Any]:
+    """Validate one Kite master row and its cache freshness/provenance.
+
+    The CLI's daily instrument master is the authoritative source for token,
+    expiry, strike, tick size and lot size. A stale cache is never promoted to
+    verified metadata. No NSE lot-size fallback or symbol parsing is used.
+    """
+    if not isinstance(record, dict) or not isinstance(cache_info, dict):
+        raise ValueError("record and cache_info must be objects")
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or not 60 <= max_age_seconds <= 7 * 86400:
+        raise ValueError("max_age_seconds must be between 60 seconds and 7 days")
+    reference = as_of or datetime.now(timezone.utc)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        raise ValueError("as_of must be timezone-aware")
+
+    modified = cache_info.get("modified_unix_seconds")
+    try:
+        modified_at = datetime.fromtimestamp(float(modified), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return {"status": "unavailable", "reason": "instrument_master_timestamp_missing_or_invalid",
+                "verified": False, "metadata": None}
+    age = (reference.astimezone(timezone.utc) - modified_at).total_seconds()
+    if (cache_info.get("exists") is not True or cache_info.get("stale") is not False
+            or age < 0 or age > max_age_seconds):
+        return {"status": "unavailable", "reason": "instrument_master_cache_stale_or_unverified",
+                "verified": False, "metadata": None, "cache_age_seconds": round(age, 3)}
+
+    exchange = str(record.get("exchange") or "").upper()
+    segment = str(record.get("segment") or "").upper()
+    instrument_type = str(record.get("instrument_type") or "").upper()
+    tradingsymbol = str(record.get("tradingsymbol") or "").strip().upper()
+    underlying = str(record.get("name") or "").strip().upper()
+    expiry_raw = record.get("expiry")
+    try:
+        expiry = date.fromisoformat(str(expiry_raw)).isoformat()
+        strike = _finite(record.get("strike"), "strike")
+        lot_size_raw = record.get("lot_size")
+        tick_size = _finite(record.get("tick_size"), "tick_size")
+        token = int(record.get("instrument_token"))
+        lot_size = int(lot_size_raw)
+    except (TypeError, ValueError, OverflowError):
+        return {"status": "unavailable", "reason": "instrument_master_row_incomplete",
+                "verified": False, "metadata": None}
+    if (exchange not in {"NFO", "BFO"} or instrument_type not in {"CE", "PE"}
+            or not tradingsymbol or not underlying or strike <= 0
+            or lot_size <= 0 or tick_size <= 0 or token <= 0
+            or float(lot_size_raw) != lot_size):
+        return {"status": "unavailable", "reason": "instrument_master_row_invalid",
+                "verified": False, "metadata": None}
+    if segment and not segment.endswith("OPT"):
+        return {"status": "unavailable", "reason": "instrument_master_segment_not_options",
+                "verified": False, "metadata": None}
+    metadata = {
+        "instrument_key": f"{exchange}:{tradingsymbol}",
+        "tradingsymbol": tradingsymbol,
+        "exchange": exchange,
+        "segment": segment or None,
+        "underlying": underlying,
+        "expiry": expiry,
+        "strike": strike,
+        "option_type": instrument_type,
+        "instrument_token": token,
+        "lot_size": lot_size,
+        "tick_size": tick_size,
+        "source": "zerodha_kite_cli_daily_instrument_master",
+        "source_modified_at": modified_at.isoformat(),
+        "verified": True,
+    }
+    return {"status": "ok", "reason": None, "verified": True, "metadata": metadata,
+            "cache_age_seconds": round(age, 3), "max_age_seconds": max_age_seconds}
+
+
+def match_option_instrument(
+    candidate: dict[str, Any], metadata_result: dict[str, Any]
+) -> dict[str, Any]:
+    """Join screening candidate to metadata only on exact identity fields."""
+    metadata = (metadata_result or {}).get("metadata")
+    if (not isinstance(candidate, dict) or not isinstance(metadata, dict)
+            or metadata_result.get("status") != "ok" or metadata.get("verified") is not True):
+        return {"status": "unavailable", "reason": "verified_instrument_metadata_unavailable",
+                "metadata": None}
+    checks = {
+        "instrument_key": str(candidate.get("instrument_key") or "").upper() == metadata["instrument_key"],
+        "expiry": str(candidate.get("expiry")) == metadata["expiry"],
+        "strike": _finite(candidate.get("strike"), "candidate strike") == metadata["strike"],
+        "option_type": str(candidate.get("option_type") or "").upper() == metadata["option_type"],
+    }
+    if not all(checks.values()):
+        return {"status": "mismatch", "reason": "instrument_identity_mismatch",
+                "identity_checks": checks, "metadata": None}
+    return {"status": "ok", "reason": None, "identity_checks": checks, "metadata": metadata}
+
+
+def calculate_expiry_payoff(
+    candidate: dict[str, Any],
+    metadata_result: dict[str, Any],
+    *,
+    position: str = "long",
+    lots: int = 1,
+    scenario_spot_prices: list[float] | None = None,
+) -> dict[str, Any]:
+    """Calculate long/short expiry P&L per unit and per verified lot."""
+    joined = match_option_instrument(candidate, metadata_result)
+    if joined["status"] != "ok":
+        return {"status": joined["status"], "reason": joined["reason"],
+                "per_unit": None, "per_lot": None, "scenarios": [],
+                "paper_trading": True, "live_execution_enabled": False}
+    side = str(candidate["option_type"]).upper()
+    position = str(position).lower()
+    if position not in {"long", "short"}:
+        raise ValueError("position must be long or short")
+    if isinstance(lots, bool) or not isinstance(lots, int) or not 1 <= lots <= 100000:
+        raise ValueError("lots must be an integer between 1 and 100000")
+    strike = _finite(candidate["strike"], "strike")
+    premium = _finite(candidate.get("midpoint"), "midpoint")
+    if premium <= 0:
+        raise ValueError("midpoint premium must be positive")
+    lot_size = joined["metadata"]["lot_size"]
+    quantity = lot_size * lots
+    breakeven = strike + premium if side == "CE" else strike - premium
+    max_loss_per_unit = premium if position == "long" else (
+        max(strike - premium, 0.0) if side == "PE" else None
+    )
+    max_profit_per_unit = (
+        None if side == "CE" and position == "long"
+        else (max(strike - premium, 0.0) if side == "PE" and position == "long" else premium)
+    )
+    per_unit = {
+        "premium": premium,
+        "breakeven_at_expiry": breakeven,
+        "max_loss": max_loss_per_unit,
+        "max_profit": max_profit_per_unit,
+        "payoff_basis": "expiry intrinsic value less/plus midpoint premium; before costs",
+    }
+    per_lot = {
+        "lot_size": lot_size,
+        "lots": lots,
+        "quantity": quantity,
+        "premium_value": premium * quantity,
+        "max_loss": None if max_loss_per_unit is None else max_loss_per_unit * quantity,
+        "max_profit": None if max_profit_per_unit is None else max_profit_per_unit * quantity,
+        "unbounded_risk": side == "CE" and position == "short",
+    }
+    scenarios = []
+    for raw_spot in scenario_spot_prices or []:
+        scenario_spot = _finite(raw_spot, "scenario_spot_price")
+        if scenario_spot < 0:
+            raise ValueError("scenario spot prices cannot be negative")
+        intrinsic = max(scenario_spot - strike, 0.0) if side == "CE" else max(strike - scenario_spot, 0.0)
+        pnl_per_unit = intrinsic - premium if position == "long" else premium - intrinsic
+        scenarios.append({
+            "expiry_spot": scenario_spot,
+            "intrinsic_value_per_unit": intrinsic,
+            "pnl_per_unit_before_costs": pnl_per_unit,
+            "pnl_per_lot_before_costs": pnl_per_unit * lot_size,
+            "pnl_for_requested_lots_before_costs": pnl_per_unit * quantity,
+        })
+    return {
+        "status": "ok", "reason": None, "underlying": joined["metadata"]["underlying"],
+        "instrument_key": joined["metadata"]["instrument_key"], "expiry": joined["metadata"]["expiry"],
+        "strike": strike, "option_type": side, "position": position,
+        "instrument_metadata": joined["metadata"], "per_unit": per_unit,
+        "per_lot": per_lot, "scenarios": scenarios,
+        "assumptions": {
+            "premium_source": "observed bid_ask midpoint from screened snapshot",
+            "expiry_payoff": "European intrinsic value at expiry",
+            "costs_and_taxes_included": False,
+            "early_exercise_or_assignment": "not modelled",
+            "expiry_calendar_adjustment": "not applied; uses verified listed expiry date",
+        },
+        "paper_trading": True, "live_execution_enabled": False,
+    }
