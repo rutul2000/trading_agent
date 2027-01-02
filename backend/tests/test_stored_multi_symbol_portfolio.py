@@ -42,6 +42,8 @@ def test_pipeline_runs_runner_lifecycle_and_portfolio_once(monkeypatch):
         fold_count=3,
         min_train_observations=25,
         max_positions=4,
+        max_underlying_symbol_exposure_pct=35.0,
+        rebalance_cost_bps=12.0,
     )
 
     assert len(calls["runner"]) == len(calls["lifecycle"]) == len(calls["portfolio"]) == 1
@@ -49,6 +51,8 @@ def test_pipeline_runs_runner_lifecycle_and_portfolio_once(monkeypatch):
     assert calls["portfolio"][0][0] is runner
     assert calls["portfolio"][0][1]["min_train_observations"] == 25
     assert calls["portfolio"][0][1]["max_positions"] == 4
+    assert calls["portfolio"][0][1]["max_underlying_symbol_exposure_pct"] == 35.0
+    assert calls["portfolio"][0][1]["rebalance_cost_bps"] == 12.0
     assert result["runner"] is runner
     assert result["lifecycle"] is lifecycle_result
     assert result["portfolio"] is portfolio_result
