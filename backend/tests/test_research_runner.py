@@ -100,6 +100,7 @@ def test_runner_rejects_duplicate_variants_before_creating_experiment(tmp_path, 
             candles=_candles(), symbol="RELIANCE", timeframe="5minute",
             variants=[{"strategy": "ensemble"}, {"strategy": "ensemble"}],
         )
+    experiment_registry.ensure_registry_schema()
     with db.get_connection() as con:
         count = con.execute("SELECT COUNT(*) AS n FROM research_experiments").fetchone()["n"]
     assert count == 0
