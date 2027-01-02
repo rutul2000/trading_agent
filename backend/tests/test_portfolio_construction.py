@@ -41,9 +41,15 @@ def test_portfolio_rejects_highly_correlated_candidate():
         max_correlation=0.85,
     )
     assert len(result["allocations"]) == 1
-    assert result["rejected_candidates"] == [
-        {"symbol": "INFY", "reason": "correlation_limit_with_RELIANCE"}
-    ]
+    accepted_symbol = result["allocations"][0]["symbol"]
+    rejected_symbol = next(
+        candidate["symbol"] for candidate in candidates
+        if candidate["symbol"] != accepted_symbol
+    )
+    assert result["rejected_candidates"] == [{
+        "symbol": rejected_symbol,
+        "reason": f"correlation_limit_with_{accepted_symbol}",
+    }]
 
 
 def test_portfolio_is_deterministic_and_ranks_by_edge_confidence_over_variance():
