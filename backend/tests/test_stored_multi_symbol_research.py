@@ -82,7 +82,7 @@ def test_rejects_unsupported_timeframe_symbol_count_and_bad_ohlcv(monkeypatch):
             timeframe="5minute",
             variants=[{"strategy": "ensemble"}],
         )
-    with pytest.raises(ValueError, match="between 2 and 10"):
+    with pytest.raises(ValueError, match="between 2 and 5"):
         stored.run_stored_multi_symbol_research(
             {"NSE:AAA": _candles()},
             timeframe="day",
