@@ -98,10 +98,21 @@ def test_rejects_unsupported_timeframe_symbol_count_and_bad_ohlcv(monkeypatch):
         )
 
 
-def test_rejects_fractional_or_duplicate_timestamps():
+def test_rejects_duplicate_timestamps():
     candles = _candles()
     candles[2]["time"] = candles[1]["time"]
     with pytest.raises(ValueError, match="unique and chronological"):
+        stored.run_stored_multi_symbol_research(
+            {"NSE:AAA": candles, "NSE:BBB": _candles()},
+            timeframe="day",
+            variants=[{"strategy": "ensemble"}],
+        )
+
+
+def test_rejects_fractional_timestamps():
+    candles = _candles()
+    candles[2]["time"] += 0.5
+    with pytest.raises(ValueError, match="invalid OHLCV"):
         stored.run_stored_multi_symbol_research(
             {"NSE:AAA": candles, "NSE:BBB": _candles()},
             timeframe="day",
