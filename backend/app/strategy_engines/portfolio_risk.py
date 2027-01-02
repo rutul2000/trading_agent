@@ -81,9 +81,10 @@ def assess_portfolio_risk(
         notional=_finite(raw.get("notional"),f"{symbol}.notional",positive=True)
         adv=_finite(raw.get("average_daily_turnover"),f"{symbol}.average_daily_turnover",positive=True)
         mr=raw.get("margin_required")
-        margin=_finite(mr if mr is not None and kind=="EQUITY" else mr,
-                        f"{symbol}.margin_required",minimum=0,positive=kind!="EQUITY")
-        if kind=="EQUITY" and mr is None: margin=0.0
+        if kind=="EQUITY" and mr is None:
+            margin=0.0
+        else:
+            margin=_finite(mr,f"{symbol}.margin_required",minimum=0,positive=kind!="EQUITY")
         seen.add(symbol)
         rows.append({"symbol":symbol,"side":side,"instrument_type":kind,
                      "notional":notional,"adv":adv,"margin":margin})
