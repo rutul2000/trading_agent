@@ -501,6 +501,7 @@ class StoredPortfolioValidationRequest(BaseModel):
 def validate_stored_portfolio(request: StoredPortfolioValidationRequest):
     """Assess equity allocations against exact-aligned locally stored daily candles."""
     symbols = []
+    normalized_allocations = []
     for item in request.allocations:
         if not isinstance(item, dict):
             raise HTTPException(status_code=422, detail="each allocation must be an object")
@@ -509,7 +510,9 @@ def validate_stored_portfolio(request: StoredPortfolioValidationRequest):
             raise HTTPException(status_code=422, detail="allocation symbols must be non-empty and at most 40 characters")
         if ":" in symbol and not symbol.startswith("NSE:"):
             raise HTTPException(status_code=422, detail="stored portfolio validation currently accepts NSE equity symbols only")
-        symbols.append(symbol if symbol.startswith("NSE:") else f"NSE:{symbol}")
+        qualified_symbol = symbol if symbol.startswith("NSE:") else f"NSE:{symbol}"
+        symbols.append(qualified_symbol)
+        normalized_allocations.append({**item, "symbol": qualified_symbol})
     if len(set(symbols)) != len(symbols):
         raise HTTPException(status_code=422, detail="allocation symbols must be unique")
 
@@ -538,7 +541,7 @@ def validate_stored_portfolio(request: StoredPortfolioValidationRequest):
 
     try:
         result = assess_stored_equity_portfolio(
-            request.allocations,
+            normalized_allocations,
             candles_by_symbol,
             capital=request.capital,
             max_annual_volatility_pct=request.max_annual_volatility_pct,
