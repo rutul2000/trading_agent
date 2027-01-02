@@ -20,6 +20,7 @@ from ..strategy_engines.research_lifecycle import run_research_lifecycle
 from ..strategy_engines.portfolio_construction import construct_research_portfolio
 from ..strategy_engines.stored_portfolio_validation import assess_stored_equity_portfolio
 from ..strategy_engines.stored_multi_symbol_research import run_stored_multi_symbol_research, run_stored_multi_symbol_research_lifecycle
+from ..strategy_engines.stored_portfolio_research import construct_and_assess_stored_equity_portfolio
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -712,4 +713,97 @@ def run_stored_multi_symbol_lifecycle(request: StoredMultiSymbolLifecycleRequest
         "storage_keys": sorted(candles_by_symbol),
         "no_resampling_or_forward_fill": True,
     }
+    return result
+
+
+
+class StoredPortfolioResearchPipelineRequest(BaseModel):
+    candidates: list[dict[str, Any]] = Field(min_length=1, max_length=50)
+    capital: float = Field(gt=0)
+    limit: int = Field(default=252, ge=21, le=2000)
+    max_age_hours: float = Field(default=72.0, gt=0, le=8760)
+    max_gross_exposure_pct: float = Field(default=80.0, ge=0, le=100)
+    max_net_exposure_pct: float = Field(default=80.0, ge=0, le=100)
+    max_position_pct: float = Field(default=10.0, ge=0, le=100)
+    max_sector_exposure_pct: float = Field(default=25.0, ge=0, le=100)
+    max_correlation: float = Field(default=0.85, ge=0, le=1)
+    max_annual_volatility_pct: float = Field(default=25.0, ge=0)
+    max_drawdown_pct: float = Field(default=10.0, ge=0, le=100)
+    max_stress_loss_pct: float = Field(default=5.0, ge=0, le=100)
+    max_liquidation_days: float = Field(default=3.0, gt=0)
+    max_margin_utilization_pct: float = Field(default=70.0, ge=0, le=100)
+    max_participation_rate: float = Field(default=0.05, gt=0, le=0.25)
+
+
+@router.post("/portfolio/research-stored")
+def research_stored_portfolio(request: StoredPortfolioResearchPipelineRequest):
+    """Construct constrained NSE equity allocations and assess stored-history risk."""
+    symbols: list[str] = []
+    normalized_candidates: list[dict[str, Any]] = []
+    for item in request.candidates:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="each candidate must be an object")
+        symbol = str(item.get("symbol", "")).strip().upper()
+        if not symbol or len(symbol) > 40:
+            raise HTTPException(status_code=422, detail="candidate symbols must be non-empty and at most 40 characters")
+        if ":" in symbol and not symbol.startswith("NSE:"):
+            raise HTTPException(status_code=422, detail="stored portfolio research accepts NSE equity symbols only")
+        qualified = symbol if symbol.startswith("NSE:") else f"NSE:{symbol}"
+        symbols.append(qualified)
+        normalized_candidates.append({**item, "symbol": qualified})
+    if len(set(symbols)) != len(symbols):
+        raise HTTPException(status_code=422, detail="candidate symbols must be unique")
+
+    candles_by_symbol: dict[str, list[dict[str, Any]]] = {}
+    now = datetime.now(timezone.utc).timestamp()
+    with get_connection() as con:
+        for symbol in symbols:
+            rows = con.execute(
+                "SELECT time, open, high, low, close, volume FROM candles "
+                "WHERE symbol=? AND timeframe='day' ORDER BY time DESC LIMIT ?",
+                (symbol, request.limit),
+            ).fetchall()
+            candles = [dict(row) for row in reversed(rows)]
+            if len(candles) < 21:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: only {len(candles)} stored daily candles available; at least 21 are required.",
+                )
+            age_hours = max(0.0, (now - int(candles[-1]["time"])) / 3600.0)
+            if age_hours > request.max_age_hours:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: latest stored daily candle is stale ({age_hours:.1f} hours old; limit {request.max_age_hours}).",
+                )
+            candles_by_symbol[symbol] = candles
+
+    try:
+        result = construct_and_assess_stored_equity_portfolio(
+            normalized_candidates,
+            candles_by_symbol,
+            capital=request.capital,
+            max_gross_exposure_pct=request.max_gross_exposure_pct,
+            max_net_exposure_pct=request.max_net_exposure_pct,
+            max_position_pct=request.max_position_pct,
+            max_sector_exposure_pct=request.max_sector_exposure_pct,
+            max_correlation=request.max_correlation,
+            max_annual_volatility_pct=request.max_annual_volatility_pct,
+            max_drawdown_pct=request.max_drawdown_pct,
+            max_stress_loss_pct=request.max_stress_loss_pct,
+            max_liquidation_days=request.max_liquidation_days,
+            max_margin_utilization_pct=request.max_margin_utilization_pct,
+            max_participation_rate=request.max_participation_rate,
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    result["data_provenance"] = {
+        "source": "local_candles_database",
+        "timeframe": "day",
+        "requested_limit": request.limit,
+        "max_age_hours": request.max_age_hours,
+        "candidate_storage_keys": sorted(candles_by_symbol),
+        "no_resampling_or_forward_fill": True,
+    }
+    result["freshness_policy"] = {"max_age_hours": request.max_age_hours}
     return result
