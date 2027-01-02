@@ -19,7 +19,7 @@ from ..strategy_engines.research_runner import run_multi_strategy_research
 from ..strategy_engines.research_lifecycle import run_research_lifecycle
 from ..strategy_engines.portfolio_construction import construct_research_portfolio
 from ..strategy_engines.stored_portfolio_validation import assess_stored_equity_portfolio
-from ..strategy_engines.stored_multi_symbol_research import run_stored_multi_symbol_research
+from ..strategy_engines.stored_multi_symbol_research import run_stored_multi_symbol_research, run_stored_multi_symbol_research_lifecycle
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -618,6 +618,92 @@ def run_stored_multi_symbol(request: StoredMultiSymbolResearchRequest):
         )
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result["data_provenance"] = {
+        "source": "local_candles_database",
+        "timeframe": "day",
+        "requested_limit": request.limit,
+        "max_age_hours": request.max_age_hours,
+        "storage_keys": sorted(candles_by_symbol),
+        "no_resampling_or_forward_fill": True,
+    }
+    return result
+
+class StoredMultiSymbolLifecycleRequest(BaseModel):
+    symbols: list[str] = Field(min_length=2, max_length=5)
+    variants: list[dict[str, Any]] = Field(min_length=1, max_length=4)
+    limit: int = Field(default=250, ge=100, le=300)
+    max_age_hours: float = Field(default=72.0, gt=0, le=8760)
+    experiment_id: str | None = Field(default=None, min_length=1, max_length=100)
+    experiment_name: str = Field(default="Stored NSE multi-symbol research lifecycle", min_length=1, max_length=160)
+    objective: str = Field(default="Evaluate synchronized strategy trials across stored NSE symbols using chronological walk-forward and an isolated holdout.", max_length=1000)
+    code_revision: str = Field(default="unavailable", max_length=100)
+    holdout_fraction: float = Field(default=0.20, ge=0.10, le=0.40)
+    fold_count: int = Field(default=4, ge=2, le=8)
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+    benchmark_returns: list[dict[str, Any]] | None = None
+    block_length: int = Field(default=5, ge=1, le=100)
+    bootstrap_samples: int = Field(default=1000, ge=500, le=20000)
+    bootstrap_seed: int = Field(default=7, ge=0, le=4294967295)
+
+
+@router.post("/stored/multi-symbol-research-lifecycle")
+def run_stored_multi_symbol_lifecycle(request: StoredMultiSymbolLifecycleRequest):
+    """Run stored NSE multi-symbol research and chronological OOS lifecycle diagnostics."""
+    symbols = []
+    for raw in request.symbols:
+        symbol = str(raw).strip().upper()
+        if not symbol or len(symbol) > 40:
+            raise HTTPException(status_code=422, detail="symbols must be non-empty and at most 40 characters")
+        if ":" in symbol and not symbol.startswith("NSE:"):
+            raise HTTPException(status_code=422, detail="stored multi-symbol research accepts NSE equity symbols only")
+        qualified = symbol if symbol.startswith("NSE:") else f"NSE:{symbol}"
+        symbols.append(qualified)
+    if len(set(symbols)) != len(symbols):
+        raise HTTPException(status_code=422, detail="symbols must be unique")
+
+    candles_by_symbol = {}
+    now = datetime.now(timezone.utc).timestamp()
+    with get_connection() as con:
+        for symbol in symbols:
+            rows = con.execute(
+                "SELECT time, open, high, low, close, volume FROM candles "
+                "WHERE symbol=? AND timeframe='day' ORDER BY time DESC LIMIT ?",
+                (symbol, request.limit),
+            ).fetchall()
+            candles = [dict(row) for row in reversed(rows)]
+            if len(candles) < 100:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: only {len(candles)} stored daily candles available; at least 100 are required.",
+                )
+            age_hours = max(0.0, (now - int(candles[-1]["time"])) / 3600.0)
+            if age_hours > request.max_age_hours:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: latest stored daily candle is stale ({age_hours:.1f} hours old; limit {request.max_age_hours}).",
+                )
+            candles_by_symbol[symbol] = candles
+
+    try:
+        result = run_stored_multi_symbol_research_lifecycle(
+            candles_by_symbol,
+            timeframe="day",
+            variants=request.variants,
+            experiment_id=request.experiment_id,
+            experiment_name=request.experiment_name,
+            objective=request.objective,
+            code_revision=request.code_revision,
+            holdout_fraction=request.holdout_fraction,
+            fold_count=request.fold_count,
+            periods_per_year=request.periods_per_year,
+            benchmark_returns=request.benchmark_returns,
+            block_length=request.block_length,
+            bootstrap_samples=request.bootstrap_samples,
+            bootstrap_seed=request.bootstrap_seed,
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     result["data_provenance"] = {
         "source": "local_candles_database",
         "timeframe": "day",
