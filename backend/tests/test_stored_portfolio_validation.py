@@ -42,7 +42,7 @@ def test_assesses_exact_aligned_stored_equity_history_and_is_paper_only():
     assert result["paper_trading"] is True
     assert result["live_execution_enabled"] is False
     assert result["execution_allowed"] is False
-    adverse = result["stress_scenarios"][1]["shocks"]
+    adverse = result["data_provenance"]["stress_scenario_shocks_pct"]["per_instrument_adverse_historical_extremes"]
     assert adverse["NSE:AAA"] == 0.0
     assert adverse["NSE:BBB"] == 0.0
 
