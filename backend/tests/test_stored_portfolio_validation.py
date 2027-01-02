@@ -42,6 +42,9 @@ def test_assesses_exact_aligned_stored_equity_history_and_is_paper_only():
     assert result["paper_trading"] is True
     assert result["live_execution_enabled"] is False
     assert result["execution_allowed"] is False
+    adverse = result["stress_scenarios"][1]["shocks"]
+    assert adverse["NSE:AAA"] == 0.0
+    assert adverse["NSE:BBB"] == 0.0
 
 
 def test_rejects_missing_or_misaligned_daily_sessions():
@@ -85,3 +88,10 @@ def test_requires_exact_symbol_coverage_and_positive_turnover():
         row["volume"] = 0
     with pytest.raises(ValueError, match="positive average daily traded value"):
         assess_stored_equity_portfolio(allocations, candles, capital=100000)
+
+
+
+def test_rejects_invalid_capital_before_return_calculation():
+    allocations, candles = _inputs()
+    with pytest.raises(ValueError, match="capital must be positive and finite"):
+        assess_stored_equity_portfolio(allocations, candles, capital=0)
