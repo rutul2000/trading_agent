@@ -559,9 +559,9 @@ def validate_stored_portfolio(request: StoredPortfolioValidationRequest):
 
 
 class StoredMultiSymbolResearchRequest(BaseModel):
-    symbols: list[str] = Field(min_length=2, max_length=10)
-    variants: list[dict[str, Any]] = Field(min_length=1, max_length=6)
-    limit: int = Field(default=250, ge=100, le=500)
+    symbols: list[str] = Field(min_length=2, max_length=5)
+    variants: list[dict[str, Any]] = Field(min_length=1, max_length=4)
+    limit: int = Field(default=250, ge=100, le=300)
     max_age_hours: float = Field(default=72.0, gt=0, le=8760)
     experiment_id: str | None = Field(default=None, min_length=1, max_length=100)
     experiment_name: str = Field(default="Stored NSE multi-symbol research", min_length=1, max_length=160)
