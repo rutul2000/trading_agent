@@ -177,3 +177,17 @@ This workflow computes paired benchmark-relative out-of-sample metrics with the 
 The endpoint reports fold and pooled active return, beta, correlation, annualized arithmetic alpha, tracking error, information ratio and upside/downside capture where mathematically defined. Strategy returns should reflect intended costs, taxes, slippage, sizing and fill assumptions. The benchmark return convention and period annualization must be documented by the caller.
 
 This workflow does not fetch benchmark data, align or repair observations, run strategy backtests, prove the benchmark is appropriate, or authenticate provenance. Repeated runs append snapshots; governance uses the latest snapshot for this diagnostic. Paper trading remains enabled; live execution remains disabled.
+
+
+
+## Registry-backed bootstrap, PBO/CSCV and Deflated Sharpe
+
+The experiment registry now exposes backend-computed diagnostic workflows:
+
+- `POST /api/strategy-engines/research/experiments/{experiment_id}/evaluate/active-return-bootstrap` computes fold-aware paired active-return bootstrap uncertainty for one completed or selected trial and appends an immutable snapshot.
+- `POST /api/strategy-engines/research/experiments/{experiment_id}/evaluate/backtest-overfitting` computes CSCV/PBO using a return matrix keyed by every registered trial ID. Every observation must contain exactly the full registered universe, and every trial must have a terminal lifecycle status. The snapshot records coverage of all registered trials.
+- `POST /api/strategy-engines/research/experiments/{experiment_id}/evaluate/deflated-sharpe` computes DSR for the one selected trial using all registered trials. The registry must contain exactly one selected trial and every other trial must be explicitly discarded or rejected; unresolved or merely completed non-selected trials are not silently reclassified.
+
+These workflows compute reports inside the backend and append immutable evaluation snapshots. They do not accept caller-authored reports, run strategy backtests, fetch or repair market data, infer missing trial variants, verify upstream return provenance, or alter trial definitions. PBO input keys must be exact registry trial IDs, making omitted registered candidates a validation error rather than a silent coverage gap. DSR uses the registry's persisted terminal statuses and selected trial identity.
+
+Bootstrap uncertainty remains conditional on paired folds and the selected block length. PBO remains conditional on the complete set of registered attempts and caller-supplied synchronized returns. DSR remains conditional on the selected trial's return series and caller-supplied effective independent trial count. None is a profitability guarantee, p-value for future performance, or deployment approval. Governance readiness remains a completeness checklist. Paper trading remains enabled; live execution remains disabled.
