@@ -229,6 +229,8 @@ def evaluate_walk_forward_strategy_portfolio(
         net_values = list(values)
         if net_values:
             net_values[0] -= cost_pct
+        if any(value <= -100.0 for value in net_values):
+            raise ValueError("portfolio rebalance costs produce a return at or below -100 percent")
         return net_values, cost_pct
 
     holdout_count = max(2, int(round(len(timestamps) * float(holdout_fraction))))
