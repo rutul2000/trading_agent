@@ -21,6 +21,7 @@ from ..strategy_engines.portfolio_construction import construct_research_portfol
 from ..strategy_engines.stored_portfolio_validation import assess_stored_equity_portfolio
 from ..strategy_engines.stored_multi_symbol_research import run_stored_multi_symbol_research, run_stored_multi_symbol_research_lifecycle
 from ..strategy_engines.stored_portfolio_research import construct_and_assess_stored_equity_portfolio
+from ..strategy_engines.stored_multi_symbol_portfolio import run_stored_multi_symbol_portfolio_lifecycle
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -806,4 +807,87 @@ def research_stored_portfolio(request: StoredPortfolioResearchPipelineRequest):
         "no_resampling_or_forward_fill": True,
     }
     result["freshness_policy"] = {"max_age_hours": request.max_age_hours}
+    return result
+
+
+
+class StoredMultiSymbolPortfolioLifecycleRequest(StoredMultiSymbolLifecycleRequest):
+    min_train_observations: int = Field(default=20, ge=20, le=250)
+    max_gross_exposure_pct: float = Field(default=80.0, gt=0, le=100)
+    max_position_pct: float = Field(default=20.0, gt=0, le=100)
+    max_positions: int = Field(default=5, ge=1, le=100)
+    max_abs_correlation: float = Field(default=0.85, ge=0, le=1)
+
+
+@router.post("/stored/multi-symbol-portfolio-lifecycle")
+def run_stored_multi_symbol_portfolio(request: StoredMultiSymbolPortfolioLifecycleRequest):
+    """Run stored NSE strategy lifecycle plus leakage-safe OOS portfolio diagnostics."""
+    symbols = []
+    for raw in request.symbols:
+        symbol = str(raw).strip().upper()
+        if not symbol or len(symbol) > 40:
+            raise HTTPException(status_code=422, detail="symbols must be non-empty and at most 40 characters")
+        if ":" in symbol and not symbol.startswith("NSE:"):
+            raise HTTPException(status_code=422, detail="stored multi-symbol portfolio research accepts NSE equity symbols only")
+        qualified = symbol if symbol.startswith("NSE:") else f"NSE:{symbol}"
+        symbols.append(qualified)
+    if len(set(symbols)) != len(symbols):
+        raise HTTPException(status_code=422, detail="symbols must be unique")
+
+    candles_by_symbol = {}
+    now = datetime.now(timezone.utc).timestamp()
+    with get_connection() as con:
+        for symbol in symbols:
+            rows = con.execute(
+                "SELECT time, open, high, low, close, volume FROM candles "
+                "WHERE symbol=? AND timeframe='day' ORDER BY time DESC LIMIT ?",
+                (symbol, request.limit),
+            ).fetchall()
+            candles = [dict(row) for row in reversed(rows)]
+            if len(candles) < 100:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: only {len(candles)} stored daily candles available; at least 100 are required.",
+                )
+            age_hours = max(0.0, (now - int(candles[-1]["time"])) / 3600.0)
+            if age_hours > request.max_age_hours:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: latest stored daily candle is stale ({age_hours:.1f} hours old; limit {request.max_age_hours}).",
+                )
+            candles_by_symbol[symbol] = candles
+
+    try:
+        result = run_stored_multi_symbol_portfolio_lifecycle(
+            candles_by_symbol,
+            timeframe="day",
+            variants=request.variants,
+            experiment_id=request.experiment_id,
+            experiment_name=request.experiment_name,
+            objective=request.objective,
+            code_revision=request.code_revision,
+            holdout_fraction=request.holdout_fraction,
+            fold_count=request.fold_count,
+            periods_per_year=request.periods_per_year,
+            benchmark_returns=request.benchmark_returns,
+            block_length=request.block_length,
+            bootstrap_samples=request.bootstrap_samples,
+            bootstrap_seed=request.bootstrap_seed,
+            min_train_observations=request.min_train_observations,
+            max_gross_exposure_pct=request.max_gross_exposure_pct,
+            max_position_pct=request.max_position_pct,
+            max_positions=request.max_positions,
+            max_abs_correlation=request.max_abs_correlation,
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    result["data_provenance"] = {
+        "source": "local_candles_database",
+        "timeframe": "day",
+        "requested_limit": request.limit,
+        "max_age_hours": request.max_age_hours,
+        "storage_keys": sorted(candles_by_symbol),
+        "no_resampling_or_forward_fill": True,
+    }
     return result
