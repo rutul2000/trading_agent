@@ -151,7 +151,7 @@ def run_research_lifecycle(
                         for row in rows
                     ],
                 })
-            if len(paired_folds[0]["observations"]) >= block_length:
+            if min(len(fold["observations"]) for fold in paired_folds) >= block_length:
                 item["benchmark_relative"] = experiment_registry.evaluate_and_record_benchmark_relative(
                     experiment_id, trial_id, paired_folds,
                     periods_per_year=periods_per_year,
