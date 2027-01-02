@@ -85,14 +85,10 @@ def start_trial_run(experiment_id: str, trial_id: str, metadata: dict[str, Any] 
     ensure_run_schema()
     run_id = str(uuid.uuid4())
     with get_connection() as con:
-        _append_event(con, run_id, "registered", "research run registered", metadata or {})
-        # The run row must exist before its append-only event rows.
         con.execute(
             "INSERT INTO research_trial_runs (run_id, experiment_id, trial_id, created_at) VALUES (?, ?, ?, ?)",
             (run_id, experiment_id, trial_id, now_ts()),
         )
-        # Reorder the initial event after the parent insert for FK enforcement.
-        con.execute("DELETE FROM research_trial_run_events WHERE run_id = ?", (run_id,))
         _append_event(con, run_id, "registered", "research run registered", metadata or {})
         _append_event(con, run_id, "running", "research run started", {})
     return get_trial_run(run_id)
