@@ -166,3 +166,14 @@ The backend computes the report using the existing `evaluate_out_of_sample_folds
 This is the first registry-integrated diagnostic. Benchmark-relative, active-return bootstrap, PBO/CSCV and DSR workflows remain separate follow-up integrations. The endpoint does not run strategy backtests, generate returns, verify upstream data provenance, prove that a holdout was untouched, or automatically select a trial. Caller-supplied returns must already be net of the intended costs, taxes, slippage and fill assumptions.
 
 Paper trading remains enabled; live execution remains disabled.
+
+
+## Registry-backed benchmark-relative evaluation
+
+Endpoint: `POST /api/strategy-engines/research/experiments/{experiment_id}/evaluate/benchmark-relative`
+
+This workflow computes paired benchmark-relative out-of-sample metrics with the existing benchmark evaluator and appends the result as an immutable `benchmark_relative` snapshot linked to one registered trial. The trial must belong to the experiment and have status `completed` or `selected`. Each fold must contain chronologically ordered observations with synchronized `timestamp`, `strategy_return_pct` and `benchmark_return_pct` values; folds must be chronological and non-overlapping.
+
+The endpoint reports fold and pooled active return, beta, correlation, annualized arithmetic alpha, tracking error, information ratio and upside/downside capture where mathematically defined. Strategy returns should reflect intended costs, taxes, slippage, sizing and fill assumptions. The benchmark return convention and period annualization must be documented by the caller.
+
+This workflow does not fetch benchmark data, align or repair observations, run strategy backtests, prove the benchmark is appropriate, or authenticate provenance. Repeated runs append snapshots; governance uses the latest snapshot for this diagnostic. Paper trading remains enabled; live execution remains disabled.
