@@ -16,6 +16,7 @@ from ..db import get_connection
 from ..strategy_engines import experiment_registry
 from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, get_trial_run, result_digest
 from ..strategy_engines.research_runner import run_multi_strategy_research
+from ..strategy_engines.research_lifecycle import run_research_lifecycle
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -406,5 +407,45 @@ def run_multi_strategy(request: MultiStrategyResearchRequest):
             objective=request.objective,
             code_revision=request.code_revision,
         )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class AutomatedResearchLifecycleRequest(MultiStrategyResearchRequest):
+    holdout_fraction: float = Field(default=0.20, ge=0.10, le=0.40)
+    fold_count: int = Field(default=4, ge=2, le=8)
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+    benchmark_returns: list[dict[str, Any]] | None = None
+    block_length: int = Field(default=5, ge=1, le=100)
+    bootstrap_samples: int = Field(default=1000, ge=500, le=20000)
+    bootstrap_seed: int = Field(default=7, ge=0, le=4294967295)
+
+
+@router.post("/research-lifecycle")
+def run_automated_research_lifecycle(request: AutomatedResearchLifecycleRequest):
+    """Run variants and persist chronological OOS/holdout robustness diagnostics."""
+    try:
+        runner_result = run_multi_strategy_research(
+            candles=request.candles,
+            symbol=request.symbol,
+            timeframe=request.timeframe,
+            variants=request.variants,
+            experiment_id=request.experiment_id,
+            experiment_name=request.experiment_name,
+            objective=request.objective,
+            code_revision=request.code_revision,
+        )
+        lifecycle = run_research_lifecycle(
+            runner_result,
+            holdout_fraction=request.holdout_fraction,
+            fold_count=request.fold_count,
+            periods_per_year=request.periods_per_year,
+            benchmark_returns=request.benchmark_returns,
+            block_length=request.block_length,
+            bootstrap_samples=request.bootstrap_samples,
+            bootstrap_seed=request.bootstrap_seed,
+        )
+        return {"runner": runner_result, "lifecycle": lifecycle}
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
