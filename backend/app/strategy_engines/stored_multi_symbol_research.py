@@ -136,3 +136,57 @@ def run_stored_multi_symbol_research(
         "live_execution_enabled": False,
         "execution_allowed": False,
     }
+
+def run_stored_multi_symbol_research_lifecycle(
+    candles_by_symbol: dict[str, list[dict[str, Any]]],
+    *,
+    timeframe: str,
+    variants: list[dict[str, Any]],
+    experiment_id: str | None = None,
+    experiment_name: str = "Stored NSE multi-symbol research lifecycle",
+    objective: str = "Evaluate synchronized strategy trials across stored NSE symbols using chronological walk-forward and an isolated holdout.",
+    code_revision: str = "unavailable",
+    holdout_fraction: float = 0.20,
+    fold_count: int = 4,
+    periods_per_year: int = 252,
+    benchmark_returns: list[dict[str, Any]] | None = None,
+    block_length: int = 5,
+    bootstrap_samples: int = 1000,
+    bootstrap_seed: int = 7,
+) -> dict[str, Any]:
+    """Run synchronized stored-symbol research and immediately evaluate its complete trial matrix.
+
+    Every symbol/variant remains an independent registered trial. The lifecycle
+    evaluator receives the full matrix once, so its complete-universe checks
+    can gate PBO and its chronological holdout remains isolated.
+    """
+    from .research_lifecycle import run_research_lifecycle
+
+    runner = run_stored_multi_symbol_research(
+        candles_by_symbol,
+        timeframe=timeframe,
+        variants=variants,
+        experiment_id=experiment_id,
+        experiment_name=experiment_name,
+        objective=objective,
+        code_revision=code_revision,
+    )
+    lifecycle = run_research_lifecycle(
+        runner,
+        holdout_fraction=holdout_fraction,
+        fold_count=fold_count,
+        periods_per_year=periods_per_year,
+        benchmark_returns=benchmark_returns,
+        block_length=block_length,
+        bootstrap_samples=bootstrap_samples,
+        bootstrap_seed=bootstrap_seed,
+    )
+    return {
+        "runner": runner,
+        "lifecycle": lifecycle,
+        "research_scope": "cross-sectional_symbol_strategy_trials",
+        "automatic_strategy_selection": False,
+        "paper_trading": True,
+        "live_execution_enabled": False,
+        "execution_allowed": False,
+    }
