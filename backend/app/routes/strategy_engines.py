@@ -641,3 +641,27 @@ def evaluate_research_walk_forward(
         message = str(exc)
         status_code = 404 if "does not exist" in message else 422
         raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+class ResearchBenchmarkRelativeEvaluationRequest(BaseModel):
+    trial_id: str = Field(min_length=1, max_length=100)
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+
+
+@router.post("/research/experiments/{experiment_id}/evaluate/benchmark-relative")
+def evaluate_research_benchmark_relative(
+    experiment_id: str, request: ResearchBenchmarkRelativeEvaluationRequest
+):
+    """Compute paired benchmark-relative OOS metrics and append them to the registry."""
+    try:
+        return experiment_registry.evaluate_and_record_benchmark_relative(
+            experiment_id,
+            request.trial_id,
+            request.folds,
+            periods_per_year=request.periods_per_year,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        status_code = 404 if "does not exist" in message else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
