@@ -151,11 +151,11 @@ def run_research_lifecycle(
                         for row in rows
                     ],
                 })
+            item["benchmark_relative"] = experiment_registry.evaluate_and_record_benchmark_relative(
+                experiment_id, trial_id, paired_folds,
+                periods_per_year=periods_per_year,
+            )
             if min(len(fold["observations"]) for fold in paired_folds) >= block_length:
-                item["benchmark_relative"] = experiment_registry.evaluate_and_record_benchmark_relative(
-                    experiment_id, trial_id, paired_folds,
-                    periods_per_year=periods_per_year,
-                )
                 item["active_return_bootstrap"] = experiment_registry.evaluate_and_record_active_return_bootstrap(
                     experiment_id, trial_id, paired_folds,
                     block_length=block_length,
@@ -163,7 +163,7 @@ def run_research_lifecycle(
                     seed=bootstrap_seed,
                 )
             else:
-                item["benchmark_diagnostics_skipped"] = (
+                item["bootstrap_skipped_reason"] = (
                     "Each fold must contain at least block_length observations for bootstrap."
                 )
         per_trial[trial_id] = item
