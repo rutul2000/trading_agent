@@ -665,3 +665,78 @@ def evaluate_research_benchmark_relative(
         message = str(exc)
         status_code = 404 if "does not exist" in message else 422
         raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+
+class ResearchActiveReturnBootstrapEvaluationRequest(BaseModel):
+    trial_id: str = Field(min_length=1, max_length=100)
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    block_length: int = Field(default=5, ge=1, le=10000)
+    bootstrap_samples: int = Field(default=2000, ge=500, le=20000)
+    confidence_level: float = Field(default=0.95, ge=0.80, le=0.99)
+    seed: int = Field(default=7, ge=0, le=4294967295)
+
+
+@router.post("/research/experiments/{experiment_id}/evaluate/active-return-bootstrap")
+def evaluate_research_active_return_bootstrap(
+    experiment_id: str, request: ResearchActiveReturnBootstrapEvaluationRequest
+):
+    """Compute paired active-return bootstrap uncertainty and persist the snapshot."""
+    try:
+        return experiment_registry.evaluate_and_record_active_return_bootstrap(
+            experiment_id, request.trial_id, request.folds,
+            block_length=request.block_length,
+            bootstrap_samples=request.bootstrap_samples,
+            confidence_level=request.confidence_level, seed=request.seed,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        status_code = 404 if "does not exist" in message else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+class ResearchBacktestOverfittingEvaluationRequest(BaseModel):
+    observations: list[dict[str, Any]] = Field(min_length=8)
+    slices: int = Field(default=8, ge=4, le=16)
+    selection_metric: str = "sharpe"
+    max_partitions: int = Field(default=10000, ge=1, le=10000)
+
+
+@router.post("/research/experiments/{experiment_id}/evaluate/backtest-overfitting")
+def evaluate_research_backtest_overfitting(
+    experiment_id: str, request: ResearchBacktestOverfittingEvaluationRequest
+):
+    """Compute CSCV/PBO over all registered trials and persist the snapshot."""
+    try:
+        return experiment_registry.evaluate_and_record_backtest_overfitting(
+            experiment_id, request.observations, slices=request.slices,
+            selection_metric=request.selection_metric,
+            max_partitions=request.max_partitions,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        status_code = 404 if "does not exist" in message else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+class ResearchDeflatedSharpeEvaluationRequest(BaseModel):
+    observations: list[dict[str, Any]] = Field(min_length=3, max_length=1000000)
+    effective_trial_count: int | None = Field(default=None, ge=2, le=10000)
+    risk_free_rate_pct: float = Field(default=0.0, gt=-100.0)
+
+
+@router.post("/research/experiments/{experiment_id}/evaluate/deflated-sharpe")
+def evaluate_research_deflated_sharpe(
+    experiment_id: str, request: ResearchDeflatedSharpeEvaluationRequest
+):
+    """Compute DSR from selected-trial returns and the complete registry."""
+    try:
+        return experiment_registry.evaluate_and_record_deflated_sharpe(
+            experiment_id, request.observations,
+            effective_trial_count=request.effective_trial_count,
+            risk_free_rate_pct=request.risk_free_rate_pct,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        status_code = 404 if "does not exist" in message else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
