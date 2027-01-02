@@ -104,7 +104,7 @@ def test_portfolio_rebalance_cost_is_deducted_from_first_oos_bar():
     first = result["walk_forward_folds"][0]
     assert first["rebalance"]["turnover_pct"] == 20.0
     assert first["rebalance"]["cost_pct_of_portfolio"] == 0.02
-    assert first["gross_portfolio_returns_pct"][0] - first["portfolio_returns_pct"][0] == 0.02
+    assert first["gross_portfolio_returns_pct"][0] - first["portfolio_returns_pct"][0] == pytest.approx(0.02)
     assert result["portfolio_cost_model"]["not_a_statutory_nse_cost_schedule"] is True
 
 
