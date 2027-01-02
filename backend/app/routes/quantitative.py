@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from typing import Any
+import hashlib
+import json
 from datetime import datetime, timezone
 import pandas as pd
 from fastapi import APIRouter, HTTPException
@@ -11,6 +13,8 @@ from ..strategy_engines.quantitative import evaluate_strategies, backtest_close_
 from ..strategy_engines.multi_timeframe import summarize_timeframe_alignment
 from ..strategy_engines.candle_quality import analyze_candle_quality
 from ..db import get_connection
+from ..strategy_engines import experiment_registry
+from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, result_digest
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -263,4 +267,101 @@ def analyze_stored_multi_timeframe(
         "freshness_policy": {"max_age_hours": max_age_hours},
         "paper_trading": True,
         "live_execution_enabled": False,
+    }
+
+
+class RegisteredBacktestRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=40)
+    timeframe: str = Field(min_length=1, max_length=20)
+    candles: list[dict[str, Any]] = Field(min_length=100)
+    fee_bps: float = Field(default=10.0, ge=0, le=500)
+    slippage_bps: float = Field(default=5.0, ge=0, le=500)
+    experiment_id: str | None = Field(default=None, min_length=1, max_length=100)
+    experiment_name: str = Field(default="Automated quantitative backtest research", min_length=1, max_length=160)
+    objective: str = Field(default="Register every close-to-close backtest attempt for auditable research.", max_length=1000)
+    code_revision: str = Field(default="unavailable", max_length=100)
+
+
+@router.post("/registered-backtest")
+def registered_backtest(request: RegisteredBacktestRequest):
+    """Run a close-to-close backtest and automatically record its trial and run lifecycle.
+
+    The caller may reuse an experiment_id to compare parameter variants. Each
+    invocation gets a distinct immutable run record, including failed attempts.
+    """
+    normalized_symbol = request.symbol.strip().upper()
+    candle_payload = json.dumps(
+        request.candles, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    data_digest = hashlib.sha256(candle_payload.encode("utf-8")).hexdigest()
+    experiment = (
+        experiment_registry.get_experiment(request.experiment_id)
+        if request.experiment_id
+        else experiment_registry.create_experiment(
+            request.experiment_name,
+            request.objective,
+            metadata={"workflow": "quantitative.registered_backtest", "paper_only": True},
+        )
+    )
+    experiment_id = experiment["experiment_id"]
+    trial = experiment_registry.register_trial(
+        experiment_id=experiment_id,
+        strategy_key="quantitative.close_to_close",
+        strategy_version="1.0.0",
+        parameters={"fee_bps": request.fee_bps, "slippage_bps": request.slippage_bps},
+        universe={"symbol": normalized_symbol, "timeframe": request.timeframe},
+        data_provenance={
+            "source": "caller_supplied_ohlcv",
+            "candle_count": len(request.candles),
+            "first_candle_time": request.candles[0].get("time"),
+            "last_candle_time": request.candles[-1].get("time"),
+            "payload_sha256": data_digest,
+        },
+        code_revision=request.code_revision,
+    )
+    run = start_trial_run(
+        experiment_id, trial["trial_id"],
+        metadata={"endpoint": "/api/quantitative/registered-backtest", "data_source": "caller_supplied_ohlcv"},
+    )
+    try:
+        frame = pd.DataFrame(request.candles)
+        frame.attrs["timeframe"] = request.timeframe
+        result = backtest_close_to_close(
+            frame, fee_bps=request.fee_bps, slippage_bps=request.slippage_bps
+        )
+        result["symbol"] = normalized_symbol
+        result["timeframe"] = request.timeframe
+    except (TypeError, ValueError) as exc:
+        finish_trial_run(run["run_id"], "failed", note=str(exc)[:500],
+                         metadata={"error_type": type(exc).__name__})
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    current_trial = experiment_registry.get_trial(trial["trial_id"])
+    if current_trial["status"] == "registered":
+        experiment_registry.append_trial_event(
+            trial["trial_id"], "running", note="registered backtest execution started",
+            metadata={"run_id": run["run_id"]},
+        )
+        experiment_registry.append_trial_event(
+            trial["trial_id"], "completed", note="registered backtest completed",
+            metadata={"run_id": run["run_id"]},
+        )
+    elif current_trial["status"] == "running":
+        experiment_registry.append_trial_event(
+            trial["trial_id"], "completed", note="registered backtest completed",
+            metadata={"run_id": run["run_id"]},
+        )
+    completed_run = finish_trial_run(
+        run["run_id"], "completed", note="backtest completed",
+        metadata={"result_sha256": result_digest(result), "result_keys": sorted(result.keys())},
+    )
+    return {
+        "experiment_id": experiment_id,
+        "trial_id": trial["trial_id"],
+        "trial_fingerprint_sha256": trial["fingerprint_sha256"],
+        "run": completed_run,
+        "result": result,
+        "paper_trading": True,
+        "live_execution_enabled": False,
+        "provenance_note": "The payload digest identifies the submitted candle payload; it does not authenticate its upstream source.",
     }
