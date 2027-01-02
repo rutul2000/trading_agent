@@ -18,6 +18,7 @@ from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, 
 from ..strategy_engines.research_runner import run_multi_strategy_research
 from ..strategy_engines.research_lifecycle import run_research_lifecycle
 from ..strategy_engines.portfolio_construction import construct_research_portfolio
+from ..strategy_engines.stored_portfolio_validation import assess_stored_equity_portfolio
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -480,3 +481,72 @@ def construct_portfolio(request: ResearchPortfolioRequest):
         )
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class StoredPortfolioValidationRequest(BaseModel):
+    allocations: list[dict[str, Any]] = Field(min_length=1, max_length=100)
+    capital: float = Field(gt=0)
+    limit: int = Field(default=252, ge=21, le=2000)
+    max_age_hours: float = Field(default=72.0, gt=0, le=8760)
+    max_annual_volatility_pct: float = Field(default=25.0, ge=0)
+    max_drawdown_pct: float = Field(default=10.0, ge=0, le=100)
+    max_stress_loss_pct: float = Field(default=5.0, ge=0, le=100)
+    max_liquidation_days: float = Field(default=3.0, gt=0)
+    max_margin_utilization_pct: float = Field(default=70.0, ge=0, le=100)
+    max_participation_rate: float = Field(default=0.05, gt=0, le=0.25)
+
+
+@router.post("/portfolio/validate-stored")
+def validate_stored_portfolio(request: StoredPortfolioValidationRequest):
+    """Assess equity allocations against exact-aligned locally stored daily candles."""
+    symbols = []
+    for item in request.allocations:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail="each allocation must be an object")
+        symbol = str(item.get("symbol", "")).strip().upper()
+        if not symbol or len(symbol) > 40:
+            raise HTTPException(status_code=422, detail="allocation symbols must be non-empty and at most 40 characters")
+        symbols.append(symbol)
+    if len(set(symbols)) != len(symbols):
+        raise HTTPException(status_code=422, detail="allocation symbols must be unique")
+
+    candles_by_symbol = {}
+    with get_connection() as con:
+        for symbol in symbols:
+            resolved = _resolve_stored_symbol(con, symbol, "day")
+            rows = con.execute(
+                "SELECT time, open, high, low, close, volume FROM candles "
+                "WHERE symbol=? AND timeframe='day' ORDER BY time DESC LIMIT ?",
+                (resolved, request.limit),
+            ).fetchall()
+            candles = [dict(row) for row in reversed(rows)]
+            if len(candles) < 21:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: only {len(candles)} stored daily candles available; at least 21 are required.",
+                )
+            age_hours = max(0.0, (datetime.now(timezone.utc).timestamp() - int(candles[-1]["time"])) / 3600.0)
+            if age_hours > request.max_age_hours:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{symbol}: latest stored daily candle is stale ({age_hours:.1f} hours old; limit {request.max_age_hours}).",
+                )
+            candles_by_symbol[symbol] = candles
+
+    try:
+        result = assess_stored_equity_portfolio(
+            request.allocations,
+            candles_by_symbol,
+            capital=request.capital,
+            max_annual_volatility_pct=request.max_annual_volatility_pct,
+            max_drawdown_pct=request.max_drawdown_pct,
+            max_stress_loss_pct=request.max_stress_loss_pct,
+            max_liquidation_days=request.max_liquidation_days,
+            max_margin_utilization_pct=request.max_margin_utilization_pct,
+            max_participation_rate=request.max_participation_rate,
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result["freshness_policy"] = {"max_age_hours": request.max_age_hours}
+    return result
