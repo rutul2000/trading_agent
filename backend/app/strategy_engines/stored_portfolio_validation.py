@@ -125,8 +125,8 @@ def assess_stored_equity_portfolio(
     }
     adverse_extremes = {
         item["symbol"]: (
-            min(returns_by_symbol[item["symbol"]]) if item["side"] == "LONG"
-            else max(returns_by_symbol[item["symbol"]])
+            min(0.0, min(returns_by_symbol[item["symbol"]])) if item["side"] == "LONG"
+            else max(0.0, max(returns_by_symbol[item["symbol"]]))
         ) * 100.0
         for item in holdings
     }
