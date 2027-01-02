@@ -17,6 +17,7 @@ from ..strategy_engines import experiment_registry
 from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, get_trial_run, result_digest
 from ..strategy_engines.research_runner import run_multi_strategy_research
 from ..strategy_engines.research_lifecycle import run_research_lifecycle
+from ..strategy_engines.portfolio_construction import construct_research_portfolio
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -447,5 +448,35 @@ def run_automated_research_lifecycle(request: AutomatedResearchLifecycleRequest)
             bootstrap_seed=request.bootstrap_seed,
         )
         return {"runner": runner_result, "lifecycle": lifecycle}
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+class ResearchPortfolioRequest(BaseModel):
+    candidates: list[dict[str, Any]] = Field(min_length=1, max_length=100)
+    capital: float = Field(gt=0)
+    max_gross_exposure_pct: float = Field(default=80.0, ge=0, le=100)
+    max_net_exposure_pct: float = Field(default=80.0, ge=0, le=100)
+    max_position_pct: float = Field(default=10.0, ge=0, le=100)
+    max_sector_exposure_pct: float = Field(default=25.0, ge=0, le=100)
+    max_correlation: float = Field(default=0.85, ge=0, le=1)
+    correlations: dict[str, dict[str, float]] | None = None
+
+
+@router.post("/portfolio/construct")
+def construct_portfolio(request: ResearchPortfolioRequest):
+    """Create constrained research target weights; never emits execution instructions."""
+    try:
+        return construct_research_portfolio(
+            request.candidates,
+            capital=request.capital,
+            max_gross_exposure_pct=request.max_gross_exposure_pct,
+            max_net_exposure_pct=request.max_net_exposure_pct,
+            max_position_pct=request.max_position_pct,
+            max_sector_exposure_pct=request.max_sector_exposure_pct,
+            max_correlation=request.max_correlation,
+            correlations=request.correlations,
+        )
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
