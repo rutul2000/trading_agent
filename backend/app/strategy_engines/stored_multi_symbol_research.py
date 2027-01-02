@@ -46,7 +46,10 @@ def run_stored_multi_symbol_research(
             if not isinstance(candle, dict):
                 raise ValueError(f"{symbol} candle {index} must be an object")
             try:
-                timestamp = int(candle["time"])
+                raw_timestamp = float(candle["time"])
+                if not isfinite(raw_timestamp) or not raw_timestamp.is_integer():
+                    raise ValueError(f"{symbol} candle {index} timestamp must be a finite integer")
+                timestamp = int(raw_timestamp)
                 values = {key: float(candle[key]) for key in ("open", "high", "low", "close", "volume")}
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"{symbol} candle {index} has invalid OHLCV data") from exc
