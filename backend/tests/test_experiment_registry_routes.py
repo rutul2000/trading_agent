@@ -154,3 +154,59 @@ def test_registry_backed_walk_forward_computes_and_persists_report(tmp_path, mon
     governance = research_experiment_governance(experiment["experiment_id"])
     assert governance["latest_diagnostics"]["walk_forward"]["trial_ids"] == [trial["trial_id"]]
     assert governance["research_governance_ready"] is False
+
+
+def test_registry_backed_benchmark_relative_computes_and_persists_report(tmp_path, monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app.routes.strategy_engines import (
+        ResearchBenchmarkRelativeEvaluationRequest,
+        evaluate_research_benchmark_relative,
+    )
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "benchmark-registry.sqlite3"))
+    experiment = create_research_experiment(
+        ResearchExperimentCreateRequest(name="Benchmark integration")
+    )
+    trial = register_research_trial(
+        experiment["experiment_id"],
+        ResearchTrialCreateRequest(
+            strategy_key="equity.relative_strength",
+            strategy_version="1.0.0",
+            parameters={"benchmark": "NIFTY50"},
+            universe={"symbols": ["RELIANCE"], "timeframe": "1day"},
+            data_provenance={"source": "verified_oos_returns", "snapshot": "paired-test-set"},
+            code_revision="def456",
+        ),
+    )
+    folds = [{
+        "fold": 1,
+        "observations": [
+            {"timestamp": "2026-01-01T00:00:00+05:30", "strategy_return_pct": 1.2, "benchmark_return_pct": 1.0},
+            {"timestamp": "2026-01-02T00:00:00+05:30", "strategy_return_pct": -0.4, "benchmark_return_pct": -0.5},
+            {"timestamp": "2026-01-03T00:00:00+05:30", "strategy_return_pct": 0.8, "benchmark_return_pct": 0.5},
+            {"timestamp": "2026-01-04T00:00:00+05:30", "strategy_return_pct": -0.2, "benchmark_return_pct": -0.3},
+        ],
+    }]
+    request = ResearchBenchmarkRelativeEvaluationRequest(
+        trial_id=trial["trial_id"], folds=folds
+    )
+    with pytest.raises(HTTPException) as error:
+        evaluate_research_benchmark_relative(experiment["experiment_id"], request)
+    assert error.value.status_code == 422
+    assert "completed or selected" in error.value.detail
+
+    append_research_trial_event(
+        trial["trial_id"], ResearchTrialEventRequest(status="running")
+    )
+    append_research_trial_event(
+        trial["trial_id"], ResearchTrialEventRequest(status="completed")
+    )
+    result = evaluate_research_benchmark_relative(experiment["experiment_id"], request)
+    assert result["computed_by_backend"] is True
+    assert result["evaluation"]["diagnostic"] == "benchmark_relative"
+    assert result["evaluation"]["trial_ids"] == [trial["trial_id"]]
+    assert result["report"]["pooled_out_of_sample"]["sample_count"] == 4
+    governance = research_experiment_governance(experiment["experiment_id"])
+    assert governance["latest_diagnostics"]["benchmark_relative"]["trial_ids"] == [trial["trial_id"]]
+    assert governance["research_governance_ready"] is False

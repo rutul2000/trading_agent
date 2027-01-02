@@ -502,3 +502,36 @@ def evaluate_and_record_walk_forward(
         "paper_trading": True,
         "live_execution_enabled": False,
     }
+
+
+def evaluate_and_record_benchmark_relative(
+    experiment_id: str,
+    trial_id: str,
+    folds: list[dict[str, Any]],
+    *,
+    periods_per_year: int = 252,
+) -> dict[str, Any]:
+    """Compute paired benchmark-relative OOS metrics and append a registry snapshot."""
+    trial = get_trial(trial_id)
+    if trial["experiment_id"] != experiment_id:
+        raise ValueError("trial_id does not belong to the specified experiment")
+    if trial["status"] not in {"completed", "selected"}:
+        raise ValueError("benchmark-relative evaluation requires a completed or selected trial")
+
+    from .benchmark_research import evaluate_benchmark_relative_performance
+
+    report = evaluate_benchmark_relative_performance(
+        folds, periods_per_year=periods_per_year
+    )
+    evaluation = record_evaluation(
+        experiment_id, "benchmark_relative", [trial_id], report
+    )
+    return {
+        "evaluation": evaluation,
+        "report": report,
+        "trial_status_at_evaluation": trial["status"],
+        "computed_by_backend": True,
+        "source_observations_modified": False,
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
