@@ -21,7 +21,7 @@ Example request:
 ## Data contract
 
 - Daily timeframe only, using exact exchange-qualified `NSE:<SYMBOL>` rows from the local candles database.
-- Supports 2–10 unique symbols, 100–500 candles per symbol, and 1–6 strategy variants.
+- Supports 2–5 unique symbols, 100–300 candles per symbol, and 1–4 strategy variants.
 - Every symbol must have the exact same chronological timestamp grid. Missing sessions are rejected; no date intersection, forward-fill, resampling, or synthetic data.
 - OHLCV values must be finite, prices positive, volume non-negative, and OHLC relationships internally consistent.
 - Each symbol's latest candle must satisfy the requested freshness limit.
