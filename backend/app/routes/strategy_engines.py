@@ -615,3 +615,29 @@ def research_experiment_governance(experiment_id: str):
         return experiment_registry.get_governance_report(experiment_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class ResearchWalkForwardEvaluationRequest(BaseModel):
+    trial_id: str = Field(min_length=1, max_length=100)
+    folds: list[dict[str, Any]] = Field(min_length=1)
+    holdout: dict[str, Any] | None = None
+    periods_per_year: int = Field(default=252, ge=1, le=10000)
+
+
+@router.post("/research/experiments/{experiment_id}/evaluate/walk-forward")
+def evaluate_research_walk_forward(
+    experiment_id: str, request: ResearchWalkForwardEvaluationRequest
+):
+    """Compute walk-forward OOS metrics and append them to the experiment registry."""
+    try:
+        return experiment_registry.evaluate_and_record_walk_forward(
+            experiment_id,
+            request.trial_id,
+            request.folds,
+            holdout=request.holdout,
+            periods_per_year=request.periods_per_year,
+        )
+    except ValueError as exc:
+        message = str(exc)
+        status_code = 404 if "does not exist" in message else 422
+        raise HTTPException(status_code=status_code, detail=message) from exc
