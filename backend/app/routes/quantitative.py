@@ -14,7 +14,7 @@ from ..strategy_engines.multi_timeframe import summarize_timeframe_alignment
 from ..strategy_engines.candle_quality import analyze_candle_quality
 from ..db import get_connection
 from ..strategy_engines import experiment_registry
-from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, result_digest
+from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, get_trial_run, result_digest
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -365,3 +365,12 @@ def registered_backtest(request: RegisteredBacktestRequest):
         "live_execution_enabled": False,
         "provenance_note": "The payload digest identifies the submitted candle payload; it does not authenticate its upstream source.",
     }
+
+
+@router.get("/research-runs/{run_id}")
+def get_registered_research_run(run_id: str):
+    """Retrieve an immutable execution-attempt lifecycle and metadata."""
+    try:
+        return get_trial_run(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
