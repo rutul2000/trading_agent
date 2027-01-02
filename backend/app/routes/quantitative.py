@@ -507,14 +507,16 @@ def validate_stored_portfolio(request: StoredPortfolioValidationRequest):
         symbol = str(item.get("symbol", "")).strip().upper()
         if not symbol or len(symbol) > 40:
             raise HTTPException(status_code=422, detail="allocation symbols must be non-empty and at most 40 characters")
-        symbols.append(symbol)
+        if ":" in symbol and not symbol.startswith("NSE:"):
+            raise HTTPException(status_code=422, detail="stored portfolio validation currently accepts NSE equity symbols only")
+        symbols.append(symbol if symbol.startswith("NSE:") else f"NSE:{symbol}")
     if len(set(symbols)) != len(symbols):
         raise HTTPException(status_code=422, detail="allocation symbols must be unique")
 
     candles_by_symbol = {}
     with get_connection() as con:
         for symbol in symbols:
-            resolved = _resolve_stored_symbol(con, symbol, "day")
+            resolved = symbol
             rows = con.execute(
                 "SELECT time, open, high, low, close, volume FROM candles "
                 "WHERE symbol=? AND timeframe='day' ORDER BY time DESC LIMIT ?",
