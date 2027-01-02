@@ -535,3 +535,121 @@ def evaluate_and_record_benchmark_relative(
         "paper_trading": True,
         "live_execution_enabled": False,
     }
+
+
+def _experiment_trials_with_status(experiment_id: str) -> list[dict[str, Any]]:
+    """Return registered trial IDs and their latest lifecycle status."""
+    experiment = get_experiment(experiment_id)
+    del experiment
+    with get_connection() as con:
+        rows = con.execute(
+            """SELECT t.trial_id,
+                      (SELECT e.status FROM research_trial_events e
+                       WHERE e.trial_id = t.trial_id ORDER BY e.event_id DESC LIMIT 1) AS status
+               FROM research_trials t WHERE t.experiment_id = ?
+               ORDER BY t.created_at, t.trial_id""",
+            (experiment_id,),
+        ).fetchall()
+    return [{"trial_id": row["trial_id"], "status": row["status"] or "unknown"} for row in rows]
+
+
+def evaluate_and_record_active_return_bootstrap(
+    experiment_id: str,
+    trial_id: str,
+    folds: list[dict[str, Any]],
+    *,
+    block_length: int = 5,
+    bootstrap_samples: int = 2000,
+    confidence_level: float = 0.95,
+    seed: int = 7,
+) -> dict[str, Any]:
+    """Compute paired active-return bootstrap uncertainty and persist its snapshot."""
+    trial = get_trial(trial_id)
+    if trial["experiment_id"] != experiment_id:
+        raise ValueError("trial_id does not belong to the specified experiment")
+    if trial["status"] not in {"completed", "selected"}:
+        raise ValueError("active-return bootstrap requires a completed or selected trial")
+    from .oos_bootstrap import evaluate_active_return_bootstrap
+    report = evaluate_active_return_bootstrap(
+        folds, block_length=block_length, bootstrap_samples=bootstrap_samples,
+        confidence_level=confidence_level, seed=seed,
+    )
+    evaluation = record_evaluation(experiment_id, "active_return_bootstrap", [trial_id], report)
+    return {
+        "evaluation": evaluation, "report": report,
+        "trial_status_at_evaluation": trial["status"],
+        "computed_by_backend": True, "source_observations_modified": False,
+        "paper_trading": True, "live_execution_enabled": False,
+    }
+
+
+def evaluate_and_record_backtest_overfitting(
+    experiment_id: str,
+    observations: list[dict[str, Any]],
+    *,
+    slices: int = 8,
+    selection_metric: str = "sharpe",
+    max_partitions: int = 10000,
+) -> dict[str, Any]:
+    """Compute CSCV/PBO over the exact registered trial universe and persist it."""
+    trials = _experiment_trials_with_status(experiment_id)
+    if len(trials) < 2:
+        raise ValueError("PBO requires at least two registered experiment trials")
+    expected_ids = {item["trial_id"] for item in trials}
+    if not isinstance(observations, list) or not observations:
+        raise ValueError("observations must be a non-empty list")
+    for row in observations:
+        if not isinstance(row, dict) or not isinstance(row.get("returns"), dict):
+            raise ValueError("each PBO observation must contain a returns mapping keyed by trial_id")
+        if set(row["returns"]) != expected_ids:
+            raise ValueError("each PBO observation must contain exactly every registered trial_id")
+    if any(item["status"] in {"registered", "running", "unknown"} for item in trials):
+        raise ValueError("PBO requires every registered trial to have a terminal research status")
+    from .backtest_overfitting import evaluate_probability_of_backtest_overfitting
+    report = evaluate_probability_of_backtest_overfitting(
+        observations, slices=slices, selection_metric=selection_metric,
+        max_partitions=max_partitions,
+    )
+    trial_ids = sorted(expected_ids)
+    evaluation = record_evaluation(experiment_id, "backtest_overfitting", trial_ids, report)
+    return {
+        "evaluation": evaluation, "report": report,
+        "trial_statuses_included": {item["trial_id"]: item["status"] for item in trials},
+        "computed_by_backend": True, "complete_registered_trial_universe": True,
+        "source_observations_modified": False,
+        "paper_trading": True, "live_execution_enabled": False,
+    }
+
+
+def evaluate_and_record_deflated_sharpe(
+    experiment_id: str,
+    observations: list[dict[str, Any]],
+    *,
+    effective_trial_count: int | None = None,
+    risk_free_rate_pct: float = 0.0,
+) -> dict[str, Any]:
+    """Compute DSR from the selected trial and complete terminal registry."""
+    trials = _experiment_trials_with_status(experiment_id)
+    if len(trials) < 2:
+        raise ValueError("Deflated Sharpe requires at least two registered experiment trials")
+    if any(item["status"] not in {"selected", "discarded", "rejected"} for item in trials):
+        raise ValueError("Deflated Sharpe requires exactly one selected trial and all other trials discarded or rejected")
+    selected = [item for item in trials if item["status"] == "selected"]
+    if len(selected) != 1:
+        raise ValueError("Deflated Sharpe requires exactly one selected trial")
+    from .deflated_sharpe import evaluate_deflated_sharpe_ratio
+    report = evaluate_deflated_sharpe_ratio(
+        observations, trials, effective_trial_count=effective_trial_count,
+        risk_free_rate_pct=risk_free_rate_pct,
+    )
+    if report["selected_trial_id"] != selected[0]["trial_id"]:
+        raise ValueError("selected trial identity did not match the registry")
+    trial_ids = sorted(item["trial_id"] for item in trials)
+    evaluation = record_evaluation(experiment_id, "deflated_sharpe", trial_ids, report)
+    return {
+        "evaluation": evaluation, "report": report,
+        "selected_trial_id": selected[0]["trial_id"],
+        "computed_by_backend": True, "complete_registered_trial_universe": True,
+        "source_observations_modified": False,
+        "paper_trading": True, "live_execution_enabled": False,
+    }
