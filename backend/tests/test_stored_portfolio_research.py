@@ -105,3 +105,58 @@ def test_rejects_non_nse_symbols_and_incomplete_candle_coverage():
             {"NSE:AAA": _candles()},
             capital=100000,
         )
+
+
+
+def test_stored_portfolio_route_reads_recent_daily_candles_and_returns_provenance(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from fastapi import HTTPException
+
+    from app import db
+    from app.routes.quantitative import (
+        StoredPortfolioResearchPipelineRequest,
+        research_stored_portfolio,
+    )
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "stored-portfolio.sqlite3"))
+    db.init_db()
+    now = int(datetime.now(timezone.utc).timestamp())
+    rows = []
+    close = 100.0
+    pattern = [0.004, -0.002, 0.003, 0.001, -0.003, 0.002, 0.005, -0.001]
+    for index in range(40):
+        if index:
+            close *= 1.0 + pattern[(index - 1) % len(pattern)]
+        timestamp = now - (40 - index) * 86400
+        rows.append((timestamp, close * 0.999, close * 1.005, close * 0.995, close, 10000 + index))
+    with db.get_connection() as con:
+        for symbol, scale in (("NSE:AAA", 1.0), ("NSE:BBB", 2.0)):
+            con.executemany(
+                "INSERT INTO candles(symbol,timeframe,time,open,high,low,close,volume) "
+                "VALUES(?, 'day', ?, ?, ?, ?, ?, ?)",
+                [(symbol, t, o * scale, h * scale, l * scale, c * scale, v) for t, o, h, l, c, v in rows],
+            )
+
+    request = StoredPortfolioResearchPipelineRequest(
+        candidates=_candidates(),
+        capital=500000,
+        limit=40,
+        max_age_hours=72,
+    )
+    result = research_stored_portfolio(request)
+    assert result["data_provenance"]["source"] == "local_candles_database"
+    assert result["data_provenance"]["timeframe"] == "day"
+    assert result["data_provenance"]["candidate_storage_keys"] == ["NSE:AAA", "NSE:BBB"]
+    assert result["paper_trading"] is True
+    assert result["live_execution_enabled"] is False
+    assert result["execution_allowed"] is False
+
+    stale_request = StoredPortfolioResearchPipelineRequest(
+        candidates=_candidates(),
+        capital=500000,
+        limit=40,
+        max_age_hours=1,
+    )
+    with pytest.raises(HTTPException) as error:
+        research_stored_portfolio(stale_request)
+    assert error.value.status_code == 422
