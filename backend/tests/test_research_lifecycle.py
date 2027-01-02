@@ -146,3 +146,21 @@ def test_lifecycle_rejects_incomplete_or_misaligned_trial_matrix():
     runner["synchronized_return_matrix"]["complete"] = False
     with pytest.raises(ValueError, match="complete synchronized"):
         research_lifecycle.run_research_lifecycle(runner)
+
+
+def test_lifecycle_skips_pbo_for_single_trial(monkeypatch):
+    runner = _runner_result(40)
+    runner["synchronized_return_matrix"]["trial_returns_pct"].pop("trial-b")
+    monkeypatch.setattr(
+        research_lifecycle.experiment_registry,
+        "evaluate_and_record_walk_forward",
+        lambda *args, **kwargs: {"ok": True},
+    )
+    monkeypatch.setattr(
+        research_lifecycle.experiment_registry,
+        "_experiment_trials_with_status",
+        lambda experiment_id: [{"trial_id": "trial-a", "status": "completed"}],
+    )
+    result = research_lifecycle.run_research_lifecycle(runner)
+    assert result["pbo"] is None
+    assert "at least two" in result["pbo_skipped_reason"]
