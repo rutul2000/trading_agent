@@ -15,6 +15,7 @@ from ..strategy_engines.candle_quality import analyze_candle_quality
 from ..db import get_connection
 from ..strategy_engines import experiment_registry
 from ..strategy_engines.research_runs import start_trial_run, finish_trial_run, get_trial_run, result_digest
+from ..strategy_engines.research_runner import run_multi_strategy_research
 
 router = APIRouter(prefix="/api/quantitative", tags=["quantitative-research"])
 
@@ -377,3 +378,33 @@ def get_registered_research_run(run_id: str):
         return get_trial_run(run_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+
+class MultiStrategyResearchRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=40)
+    timeframe: str = Field(min_length=1, max_length=20)
+    candles: list[dict[str, Any]] = Field(min_length=100)
+    variants: list[dict[str, Any]] = Field(min_length=1, max_length=30)
+    experiment_id: str | None = Field(default=None, min_length=1, max_length=100)
+    experiment_name: str = Field(default="Unified multi-strategy research", min_length=1, max_length=160)
+    objective: str = Field(default="Compare synchronized strategy variants using next-bar close-to-close returns.", max_length=1000)
+    code_revision: str = Field(default="unavailable", max_length=100)
+
+
+@router.post("/research-run")
+def run_multi_strategy(request: MultiStrategyResearchRequest):
+    """Execute registered strategy variants on one common candle and return grid."""
+    try:
+        return run_multi_strategy_research(
+            candles=request.candles,
+            symbol=request.symbol,
+            timeframe=request.timeframe,
+            variants=request.variants,
+            experiment_id=request.experiment_id,
+            experiment_name=request.experiment_name,
+            objective=request.objective,
+            code_revision=request.code_revision,
+        )
+    except (TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
