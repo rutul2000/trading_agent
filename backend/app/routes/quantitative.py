@@ -331,10 +331,13 @@ def registered_backtest(request: RegisteredBacktestRequest):
         )
         result["symbol"] = normalized_symbol
         result["timeframe"] = request.timeframe
-    except (TypeError, ValueError) as exc:
+        digest = result_digest(result)
+    except Exception as exc:
         finish_trial_run(run["run_id"], "failed", note=str(exc)[:500],
                          metadata={"error_type": type(exc).__name__})
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if isinstance(exc, (TypeError, ValueError)):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise
 
     current_trial = experiment_registry.get_trial(trial["trial_id"])
     if current_trial["status"] == "registered":
@@ -353,7 +356,7 @@ def registered_backtest(request: RegisteredBacktestRequest):
         )
     completed_run = finish_trial_run(
         run["run_id"], "completed", note="backtest completed",
-        metadata={"result_sha256": result_digest(result), "result_keys": sorted(result.keys())},
+        metadata={"result_sha256": digest, "result_keys": sorted(result.keys())},
     )
     return {
         "experiment_id": experiment_id,
