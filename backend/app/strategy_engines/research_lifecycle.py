@@ -173,7 +173,9 @@ def run_research_lifecycle(
     pbo_skip_reason = None
     registered = experiment_registry._experiment_trials_with_status(experiment_id)
     registered_ids = {item["trial_id"] for item in registered}
-    if registered_ids != set(trial_ids):
+    if len(trial_ids) < 2:
+        pbo_skip_reason = "PBO requires at least two registered strategy trials."
+    elif registered_ids != set(trial_ids):
         pbo_skip_reason = "Current matrix does not exactly cover the experiment's complete registered trial universe."
     elif any(item["status"] in {"registered", "running", "unknown"} for item in registered):
         pbo_skip_reason = "PBO requires every registered trial to have a terminal lifecycle status."
