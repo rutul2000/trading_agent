@@ -23,12 +23,12 @@ def run_stored_multi_symbol_research(
     code_revision: str = "unavailable",
 ) -> dict[str, Any]:
     """Run identical variants for 2–10 symbols on one exact timestamp grid."""
-    if not isinstance(candles_by_symbol, dict) or not 2 <= len(candles_by_symbol) <= 10:
-        raise ValueError("candles_by_symbol must contain between 2 and 10 symbols")
+    if not isinstance(candles_by_symbol, dict) or not 2 <= len(candles_by_symbol) <= 5:
+        raise ValueError("candles_by_symbol must contain between 2 and 5 symbols")
     if timeframe != "day":
         raise ValueError("stored multi-symbol research currently supports daily candles only")
-    if not isinstance(variants, list) or not 1 <= len(variants) <= 6:
-        raise ValueError("variants must contain between 1 and 6 strategy variants")
+    if not isinstance(variants, list) or not 1 <= len(variants) <= 4:
+        raise ValueError("variants must contain between 1 and 4 strategy variants")
 
     normalized: dict[str, list[dict[str, Any]]] = {}
     reference_grid: list[int] | None = None
@@ -37,8 +37,8 @@ def run_stored_multi_symbol_research(
         if not symbol.startswith("NSE:") or len(symbol) > 45:
             raise ValueError("all symbols must be exchange-qualified NSE equity symbols")
         candles = candles_by_symbol[raw_symbol]
-        if not isinstance(candles, list) or len(candles) < 100 or len(candles) > 500:
-            raise ValueError(f"{symbol} must contain between 100 and 500 stored daily candles")
+        if not isinstance(candles, list) or len(candles) < 100 or len(candles) > 300:
+            raise ValueError(f"{symbol} must contain between 100 and 300 stored daily candles")
         grid: list[int] = []
         previous = None
         checked: list[dict[str, Any]] = []
