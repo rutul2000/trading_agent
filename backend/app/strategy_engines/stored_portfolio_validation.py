@@ -168,6 +168,7 @@ def assess_stored_equity_portfolio(
         "average_daily_turnover_method": "mean_daily_close_times_volume",
         "stress_method": "historical_synchronized_worst_day_and_per_instrument_adverse_extremes",
         "no_resampling_or_forward_fill": True,
+        "stress_scenario_shocks_pct": scenarios,
     }
     risk["limitations"].extend([
         "Only stored daily equity candles are supported; derivatives and intraday portfolios are excluded.",
