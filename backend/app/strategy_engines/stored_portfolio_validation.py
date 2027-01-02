@@ -28,6 +28,18 @@ def assess_stored_equity_portfolio(
         raise ValueError("allocations must contain between 1 and 100 positions")
     if not isinstance(candles_by_symbol, dict):
         raise ValueError("candles_by_symbol must be a symbol-to-candles object")
+    declared_symbols = []
+    for item in allocations:
+        if not isinstance(item, dict):
+            raise ValueError("each allocation must be an object")
+        declared = str(item.get("symbol", "")).strip().upper()
+        if not declared:
+            raise ValueError("allocation symbols must be unique and non-empty")
+        declared_symbols.append(declared)
+    if len(set(declared_symbols)) != len(declared_symbols):
+        raise ValueError("allocation symbols must be unique and non-empty")
+    if set(candles_by_symbol) != set(declared_symbols):
+        raise ValueError("candles_by_symbol must exactly match allocation symbols")
     if isinstance(capital, bool):
         raise ValueError("capital must be positive and finite")
     try:
