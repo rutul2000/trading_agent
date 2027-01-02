@@ -37,6 +37,7 @@ from .data.kite_cli_ingestion import kite_cli_ingestion
 from .routes.market_data_ingestion import router as market_data_ingestion_router
 from .routes.strategy_engines import router as strategy_engines_router
 from .routes.quantitative import router as quantitative_router
+from .routes.portfolio_risk import router as portfolio_risk_router
 from .routes.futures_intelligence import router as futures_intelligence_router
 from .routes.market_intelligence import router as market_intelligence_router
 from .routes.options_contracts import router as options_contracts_router
@@ -82,6 +83,7 @@ app.include_router(kite_cli_router)
 app.include_router(market_data_ingestion_router)
 app.include_router(strategy_engines_router)
 app.include_router(quantitative_router)
+app.include_router(portfolio_risk_router)
 app.include_router(futures_intelligence_router)
 app.include_router(market_intelligence_router)
 app.include_router(options_contracts_router)
