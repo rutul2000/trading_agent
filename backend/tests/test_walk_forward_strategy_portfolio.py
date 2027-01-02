@@ -14,6 +14,11 @@ def _runner(count=80):
     inverse = [-value for value in strong]
     return {
         "experiment_id": "exp-wf-test",
+        "per_symbol": {
+            "NSE:AAA": {"variants": [{"trial_id": "NSE:AAA|trend"}]},
+            "NSE:BBB": {"variants": [{"trial_id": "NSE:BBB|trend"}]},
+            "NSE:CCC": {"variants": [{"trial_id": "NSE:CCC|trend"}]},
+        },
         "synchronized_return_matrix": {
             "complete": True,
             "timestamps": timestamps,
@@ -91,3 +96,46 @@ def test_empty_positive_edge_universe_stays_in_cash():
     assert all(not fold["fit"]["allocations"] for fold in result["walk_forward_folds"])
     assert result["final_holdout"]["fit"]["allocations"] == []
     assert result["final_holdout"]["metrics"]["total_return_pct"] == 0.0
+
+
+
+def test_portfolio_rebalance_cost_is_deducted_from_first_oos_bar():
+    result = evaluate_walk_forward_strategy_portfolio(_runner(), rebalance_cost_bps=10.0)
+    first = result["walk_forward_folds"][0]
+    assert first["rebalance"]["turnover_pct"] == 20.0
+    assert first["rebalance"]["cost_pct_of_portfolio"] == 0.02
+    assert first["gross_portfolio_returns_pct"][0] - first["portfolio_returns_pct"][0] == 0.02
+    assert result["portfolio_cost_model"]["not_a_statutory_nse_cost_schedule"] is True
+
+
+def test_underlying_symbol_cap_aggregates_multiple_strategy_sleeves():
+    runner = _runner()
+    timestamps = runner["synchronized_return_matrix"]["timestamps"]
+    values = [0.12 + (0.04 if index % 3 else -0.02) for index in range(len(timestamps))]
+    runner["synchronized_return_matrix"]["trial_returns_pct"]["NSE:AAA|meanrev"] = [
+        {"timestamp": timestamp, "return_pct": value}
+        for timestamp, value in zip(timestamps, values)
+    ]
+    runner["per_symbol"]["NSE:AAA"]["variants"].append({"trial_id": "NSE:AAA|meanrev"})
+    result = evaluate_walk_forward_strategy_portfolio(
+        runner,
+        max_abs_correlation=1.0,
+        max_underlying_symbol_exposure_pct=30.0,
+    )
+    for fold in result["walk_forward_folds"]:
+        assert fold["fit"]["underlying_symbol_exposure_pct"].get("NSE:AAA", 0.0) <= 30.0
+    assert result["final_holdout"]["fit"]["underlying_symbol_exposure_pct"].get("NSE:AAA", 0.0) <= 30.0
+
+
+def test_requires_complete_trial_to_underlying_symbol_mapping():
+    runner = _runner()
+    runner["per_symbol"]["NSE:CCC"]["variants"] = []
+    with pytest.raises(ValueError, match="exactly cover"):
+        evaluate_walk_forward_strategy_portfolio(runner)
+
+
+def test_rejects_invalid_rebalance_cost_and_symbol_cap():
+    with pytest.raises(ValueError, match="rebalance_cost_bps"):
+        evaluate_walk_forward_strategy_portfolio(_runner(), rebalance_cost_bps=501)
+    with pytest.raises(ValueError, match="max_underlying_symbol_exposure_pct"):
+        evaluate_walk_forward_strategy_portfolio(_runner(), max_underlying_symbol_exposure_pct=101)
