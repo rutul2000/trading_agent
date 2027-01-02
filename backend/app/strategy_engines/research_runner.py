@@ -71,6 +71,21 @@ def run_multi_strategy_research(
         raise ValueError("At least 100 candles are required for the research runner")
     if not 1 <= len(variants) <= 30:
         raise ValueError("variants must contain between 1 and 30 strategy variants")
+    signatures = set()
+    for candidate in variants:
+        if not isinstance(candidate, dict):
+            raise ValueError("each variant must be a JSON object")
+        key = str(candidate.get("strategy", "ensemble")).strip()
+        if key not in SUPPORTED_STRATEGIES:
+            raise ValueError(f"unsupported strategy '{key}'; choose from {', '.join(sorted(SUPPORTED_STRATEGIES))}")
+        fee = float(candidate.get("fee_bps", 10.0))
+        slip = float(candidate.get("slippage_bps", 5.0))
+        if not np.isfinite(fee) or not np.isfinite(slip) or not 0 <= fee <= 500 or not 0 <= slip <= 500:
+            raise ValueError("fee_bps and slippage_bps must be finite values between 0 and 500")
+        signature = json.dumps({"strategy": key, "fee_bps": fee, "slippage_bps": slip}, sort_keys=True)
+        if signature in signatures:
+            raise ValueError("duplicate strategy variants are not allowed")
+        signatures.add(signature)
     frame = pd.DataFrame(candles)
     required = {"time", "open", "high", "low", "close", "volume"}
     if not required.issubset(frame.columns):
