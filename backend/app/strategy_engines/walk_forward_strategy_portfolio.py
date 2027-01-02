@@ -73,6 +73,8 @@ def _fit_weights(
     max_positions: int,
     max_abs_correlation: float,
     min_train_observations: int,
+    trial_to_symbol: dict[str, str],
+    max_underlying_symbol_exposure_pct: float,
 ) -> dict[str, Any]:
     candidates = []
     for trial_id, values in sorted(trial_returns.items()):
@@ -93,6 +95,7 @@ def _fit_weights(
     selected: list[dict[str, Any]] = []
     rejected: list[dict[str, str]] = []
     gross = 0.0
+    symbol_exposure: dict[str, float] = {}
     for candidate in candidates:
         if len(selected) >= max_positions or gross >= max_gross_exposure_pct:
             rejected.append({"trial_id": candidate["trial_id"], "reason": "portfolio_limit_reached"})
@@ -112,22 +115,30 @@ def _fit_weights(
                 "reason": f"correlation_limit_with_{correlated}",
             })
             continue
-        weight = min(max_position_pct, max_gross_exposure_pct - gross)
+        symbol = trial_to_symbol[candidate["trial_id"]]
+        remaining_symbol_capacity = max_underlying_symbol_exposure_pct - symbol_exposure.get(symbol, 0.0)
+        if remaining_symbol_capacity <= 1e-12:
+            rejected.append({"trial_id": candidate["trial_id"], "reason": "underlying_symbol_exposure_limit"})
+            continue
+        weight = min(max_position_pct, max_gross_exposure_pct - gross, remaining_symbol_capacity)
         if weight <= 1e-12:
             rejected.append({"trial_id": candidate["trial_id"], "reason": "exposure_limit_reached"})
             continue
         selected.append({
             "trial_id": candidate["trial_id"],
+            "underlying_symbol": symbol,
             "weight_pct": round(weight, 6),
             "training_mean_return_pct": round(candidate["mean_return_pct"], 8),
             "training_volatility_pct": round(candidate["volatility_pct"], 8),
             "training_risk_adjusted_score": round(candidate["risk_adjusted_score"], 8),
         })
         gross += weight
+        symbol_exposure[symbol] = symbol_exposure.get(symbol, 0.0) + weight
     return {
         "allocations": selected,
         "rejected": rejected,
         "gross_exposure_pct": round(gross, 6),
+        "underlying_symbol_exposure_pct": {key: round(value, 6) for key, value in sorted(symbol_exposure.items())},
         "fit_observation_count": len(next(iter(trial_returns.values()))) if trial_returns else 0,
     }
 
@@ -143,6 +154,8 @@ def evaluate_walk_forward_strategy_portfolio(
     max_position_pct: float = 20.0,
     max_positions: int = 5,
     max_abs_correlation: float = 0.85,
+    max_underlying_symbol_exposure_pct: float = 40.0,
+    rebalance_cost_bps: float = 10.0,
 ) -> dict[str, Any]:
     """Fit sleeve weights on prior data only and report sequential OOS folds/holdout."""
     if isinstance(holdout_fraction, bool) or not isinstance(holdout_fraction, (int, float)) or not 0.10 <= float(holdout_fraction) <= 0.40:
@@ -157,6 +170,8 @@ def evaluate_walk_forward_strategy_portfolio(
         (max_gross_exposure_pct, "max_gross_exposure_pct", 100.0),
         (max_position_pct, "max_position_pct", 100.0),
         (max_abs_correlation, "max_abs_correlation", 1.0),
+        (max_underlying_symbol_exposure_pct, "max_underlying_symbol_exposure_pct", 100.0),
+        (rebalance_cost_bps, "rebalance_cost_bps", 500.0),
     ):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(float(value)) or not 0 <= float(value) <= upper:
             raise ValueError(f"{name} must be between 0 and {upper}")
@@ -185,6 +200,39 @@ def evaluate_walk_forward_strategy_portfolio(
             values.append(_finite(row.get("return_pct"), f"{trial_id}.return_pct"))
         normalized[trial_id] = values
 
+    per_symbol = runner_result.get("per_symbol")
+    if not isinstance(per_symbol, dict) or not per_symbol:
+        raise ValueError("runner result must include per_symbol trial provenance for concentration controls")
+    trial_to_symbol: dict[str, str] = {}
+    for raw_symbol, details in per_symbol.items():
+        symbol = str(raw_symbol).strip().upper()
+        variants = details.get("variants") if isinstance(details, dict) else None
+        if not symbol.startswith("NSE:") or not isinstance(variants, list):
+            raise ValueError("per_symbol trial provenance is invalid")
+        for variant in variants:
+            trial_id = variant.get("trial_id") if isinstance(variant, dict) else None
+            if not isinstance(trial_id, str) or trial_id in trial_to_symbol:
+                raise ValueError("per_symbol trial provenance must contain unique trial IDs")
+            trial_to_symbol[trial_id] = symbol
+    if set(trial_to_symbol) != set(normalized):
+        raise ValueError("per_symbol trial provenance must exactly cover the synchronized return matrix")
+
+    def _weight_map(fit: dict[str, Any]) -> dict[str, float]:
+        return {item["trial_id"]: float(item["weight_pct"]) for item in fit["allocations"]}
+
+    def _rebalance_turnover_pct(previous: dict[str, float], current: dict[str, float]) -> float:
+        keys = set(previous) | set(current)
+        return sum(abs(current.get(key, 0.0) - previous.get(key, 0.0)) for key in keys)
+
+    def _apply_rebalance_cost(values: list[float], turnover_pct: float) -> tuple[list[float], float]:
+        cost_pct = turnover_pct * float(rebalance_cost_bps) / 10000.0
+        net_values = list(values)
+        if net_values:
+            net_values[0] -= cost_pct
+        if any(value <= -100.0 for value in net_values):
+            raise ValueError("portfolio rebalance costs produce a return at or below -100 percent")
+        return net_values, cost_pct
+
     holdout_count = max(2, int(round(len(timestamps) * float(holdout_fraction))))
     development_count = len(timestamps) - holdout_count
     remaining = development_count - min_train_observations
@@ -195,6 +243,7 @@ def evaluate_walk_forward_strategy_portfolio(
     cursor = min_train_observations
     fold_outputs = []
     all_oos_returns: list[float] = []
+    previous_weights: dict[str, float] = {}
     for fold_index, test_size in enumerate(fold_sizes, start=1):
         training = {key: values[:cursor] for key, values in normalized.items()}
         fit = _fit_weights(
@@ -204,15 +253,19 @@ def evaluate_walk_forward_strategy_portfolio(
             max_positions=max_positions,
             max_abs_correlation=float(max_abs_correlation),
             min_train_observations=min_train_observations,
+            trial_to_symbol=trial_to_symbol,
+            max_underlying_symbol_exposure_pct=float(max_underlying_symbol_exposure_pct),
         )
         test_indices = range(cursor, cursor + test_size)
-        test_returns = []
+        gross_test_returns = []
         for index in test_indices:
             portfolio_return = sum(
                 allocation["weight_pct"] / 100.0 * normalized[allocation["trial_id"]][index]
                 for allocation in fit["allocations"]
             )
-            test_returns.append(portfolio_return)
+            gross_test_returns.append(portfolio_return)
+        turnover_pct = _rebalance_turnover_pct(previous_weights, _weight_map(fit))
+        test_returns, rebalance_cost_pct = _apply_rebalance_cost(gross_test_returns, turnover_pct)
         all_oos_returns.extend(test_returns)
         fold_outputs.append({
             "fold": fold_index,
@@ -220,9 +273,17 @@ def evaluate_walk_forward_strategy_portfolio(
             "test_timestamps": timestamps[cursor:cursor + test_size],
             "weights_fitted_before_test": True,
             "fit": fit,
+            "rebalance": {
+                "turnover_pct": round(turnover_pct, 6),
+                "cost_bps": float(rebalance_cost_bps),
+                "cost_pct_of_portfolio": round(rebalance_cost_pct, 8),
+                "charged_on_first_test_observation": bool(test_returns),
+            },
             "metrics": _metrics(test_returns, periods_per_year),
+            "gross_portfolio_returns_pct": [round(value, 8) for value in gross_test_returns],
             "portfolio_returns_pct": [round(value, 8) for value in test_returns],
         })
+        previous_weights = _weight_map(fit)
         cursor += test_size
 
     development = {key: values[:development_count] for key, values in normalized.items()}
@@ -233,14 +294,18 @@ def evaluate_walk_forward_strategy_portfolio(
         max_positions=max_positions,
         max_abs_correlation=float(max_abs_correlation),
         min_train_observations=min_train_observations,
+        trial_to_symbol=trial_to_symbol,
+        max_underlying_symbol_exposure_pct=float(max_underlying_symbol_exposure_pct),
     )
-    holdout_returns = [
+    gross_holdout_returns = [
         sum(
             allocation["weight_pct"] / 100.0 * normalized[allocation["trial_id"]][index]
             for allocation in holdout_fit["allocations"]
         )
         for index in range(development_count, len(timestamps))
     ]
+    holdout_turnover_pct = _rebalance_turnover_pct(previous_weights, _weight_map(holdout_fit))
+    holdout_returns, holdout_rebalance_cost_pct = _apply_rebalance_cost(gross_holdout_returns, holdout_turnover_pct)
     return {
         "method": "expanding_window_train_only_risk_adjusted_sleeve_selection_equal_capped_weights",
         "experiment_id": runner_result.get("experiment_id"),
@@ -255,8 +320,22 @@ def evaluate_walk_forward_strategy_portfolio(
             "test_timestamps": timestamps[development_count:],
             "weights_fitted_only_on_development": True,
             "fit": holdout_fit,
+            "rebalance": {
+                "turnover_pct": round(holdout_turnover_pct, 6),
+                "cost_bps": float(rebalance_cost_bps),
+                "cost_pct_of_portfolio": round(holdout_rebalance_cost_pct, 8),
+                "charged_on_first_test_observation": bool(holdout_returns),
+            },
             "metrics": _metrics(holdout_returns, periods_per_year),
+            "gross_portfolio_returns_pct": [round(value, 8) for value in gross_holdout_returns],
             "portfolio_returns_pct": [round(value, 8) for value in holdout_returns],
+        },
+        "portfolio_cost_model": {
+            "rebalance_cost_bps_per_100pct_turnover": float(rebalance_cost_bps),
+            "turnover_definition": "sum_absolute_change_in_sleeve_weight_percentages",
+            "cost_timing": "deducted_from_first_return_of_each_oos_fold_and_final_holdout",
+            "excludes_upstream_strategy_trade_costs": True,
+            "not_a_statutory_nse_cost_schedule": True,
         },
         "integrity": {
             "strictly_expanding_training_window": True,
@@ -271,8 +350,8 @@ def evaluate_walk_forward_strategy_portfolio(
             "Each registered symbol/strategy trial is treated as a separate research return sleeve, not as an underlying stock holding.",
             "Weights are equal-capped among sleeves selected by training-window mean return divided by volatility; this is a transparent heuristic, not an optimizer.",
             "The walk-forward folds are research diagnostics and do not represent a live rebalance schedule.",
-            "Turnover costs from changing fold weights are not simulated; upstream strategy returns use the runner's simplified fee and slippage assumptions.",
-            "A strategy sleeve may share an underlying symbol with another sleeve; this layer limits return correlation but does not enforce per-underlying-symbol concentration.",
+            "Portfolio rebalance friction is a caller-configured basis-point proxy, not a date-effective statutory NSE cost calculation; upstream strategy returns separately use simplified fee and slippage assumptions.",
+            "Each underlying NSE symbol is capped across its strategy sleeves, but this is not a direct holdings, sector, liquidity, or market-impact model.",
             "Results are conditional on the complete supplied trial universe and do not establish profitability or deployment readiness.",
         ],
         "paper_trading": True,

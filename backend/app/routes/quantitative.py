@@ -817,6 +817,8 @@ class StoredMultiSymbolPortfolioLifecycleRequest(StoredMultiSymbolLifecycleReque
     max_position_pct: float = Field(default=20.0, gt=0, le=100)
     max_positions: int = Field(default=5, ge=1, le=100)
     max_abs_correlation: float = Field(default=0.85, ge=0, le=1)
+    max_underlying_symbol_exposure_pct: float = Field(default=40.0, gt=0, le=100)
+    rebalance_cost_bps: float = Field(default=10.0, ge=0, le=500)
 
 
 @router.post("/stored/multi-symbol-portfolio-lifecycle")
@@ -878,6 +880,8 @@ def run_stored_multi_symbol_portfolio(request: StoredMultiSymbolPortfolioLifecyc
             max_position_pct=request.max_position_pct,
             max_positions=request.max_positions,
             max_abs_correlation=request.max_abs_correlation,
+            max_underlying_symbol_exposure_pct=request.max_underlying_symbol_exposure_pct,
+            rebalance_cost_bps=request.rebalance_cost_bps,
         )
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

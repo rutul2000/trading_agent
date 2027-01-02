@@ -29,6 +29,8 @@ def run_stored_multi_symbol_portfolio_lifecycle(
     max_position_pct: float = 20.0,
     max_positions: int = 5,
     max_abs_correlation: float = 0.85,
+    max_underlying_symbol_exposure_pct: float = 40.0,
+    rebalance_cost_bps: float = 10.0,
 ) -> dict[str, Any]:
     """Run one stored trial matrix through both independent-trial and portfolio OOS diagnostics."""
     runner = run_stored_multi_symbol_research(
@@ -60,6 +62,8 @@ def run_stored_multi_symbol_portfolio_lifecycle(
         max_position_pct=max_position_pct,
         max_positions=max_positions,
         max_abs_correlation=max_abs_correlation,
+        max_underlying_symbol_exposure_pct=max_underlying_symbol_exposure_pct,
+        rebalance_cost_bps=rebalance_cost_bps,
     )
     return {
         "runner": runner,
