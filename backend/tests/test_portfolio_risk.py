@@ -26,7 +26,7 @@ def test_calculates_core_metrics_and_is_paper_only():
 
 
 def test_stress_loss_breach_blocks_research_gate():
-    h,r,c,s=inputs(); s["crash"]={"AAA":-20.0,"BBB":-25.0}
+    h,r,c,s=inputs(); s["crash"]={"AAA":-20.0,"BBB":25.0}
     out=assess_portfolio_risk(h,capital=200000,returns_by_symbol=r,equity_curve=c,
                               stress_scenarios=s,max_stress_loss_pct=5)
     assert not out["research_risk_passed"]
