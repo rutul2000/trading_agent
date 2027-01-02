@@ -28,6 +28,14 @@ def assess_stored_equity_portfolio(
         raise ValueError("allocations must contain between 1 and 100 positions")
     if not isinstance(candles_by_symbol, dict):
         raise ValueError("candles_by_symbol must be a symbol-to-candles object")
+    if isinstance(capital, bool):
+        raise ValueError("capital must be positive and finite")
+    try:
+        capital_value = float(capital)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("capital must be positive and finite") from exc
+    if not isfinite(capital_value) or capital_value <= 0:
+        raise ValueError("capital must be positive and finite")
 
     holdings: list[dict[str, Any]] = []
     normalized: dict[str, list[dict[str, float]]] = {}
@@ -104,7 +112,7 @@ def assess_stored_equity_portfolio(
 
     weights = {
         item["symbol"]: (1.0 if item["side"] == "LONG" else -1.0)
-        * item["notional"] / float(capital)
+        * item["notional"] / capital_value
         for item in holdings
     }
     for index in range(len(reference) - 1):
@@ -136,7 +144,7 @@ def assess_stored_equity_portfolio(
     }
     risk = assess_portfolio_risk(
         holdings,
-        capital=capital,
+        capital=capital_value,
         returns_by_symbol=returns_by_symbol,
         equity_curve=equity_curve,
         stress_scenarios=scenarios,
