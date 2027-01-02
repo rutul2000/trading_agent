@@ -36,6 +36,8 @@ def run_stored_multi_symbol_research(
         symbol = str(raw_symbol).strip().upper()
         if not symbol.startswith("NSE:") or len(symbol) > 45:
             raise ValueError("all symbols must be exchange-qualified NSE equity symbols")
+        if symbol in normalized:
+            raise ValueError("symbols must be unique after normalization")
         candles = candles_by_symbol[raw_symbol]
         if not isinstance(candles, list) or len(candles) < 100 or len(candles) > 300:
             raise ValueError(f"{symbol} must contain between 100 and 300 stored daily candles")
@@ -46,6 +48,10 @@ def run_stored_multi_symbol_research(
             if not isinstance(candle, dict):
                 raise ValueError(f"{symbol} candle {index} must be an object")
             try:
+                if isinstance(candle["time"], bool):
+                    raise ValueError("boolean timestamp")
+                if any(isinstance(candle[key], bool) for key in ("open", "high", "low", "close", "volume")):
+                    raise ValueError("boolean OHLCV value")
                 raw_timestamp = float(candle["time"])
                 if not isfinite(raw_timestamp) or not raw_timestamp.is_integer():
                     raise ValueError(f"{symbol} candle {index} timestamp must be a finite integer")
