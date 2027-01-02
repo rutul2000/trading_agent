@@ -50,7 +50,7 @@ def test_assesses_exact_aligned_stored_equity_history_and_is_paper_only():
 def test_rejects_missing_or_misaligned_daily_sessions():
     allocations, candles = _inputs()
     candles["NSE:BBB"] = candles["NSE:BBB"][1:]
-    with pytest.raises(ValueError, match="at least 21"):
+    with pytest.raises(ValueError, match="exactly match"):
         assess_stored_equity_portfolio(allocations, candles, capital=100000)
 
     allocations, candles = _inputs()
