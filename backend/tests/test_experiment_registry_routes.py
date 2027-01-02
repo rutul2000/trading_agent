@@ -89,3 +89,68 @@ def test_evaluation_route_rejects_unknown_trial_ids(tmp_path, monkeypatch):
             ),
         )
     assert error.value.status_code == 422
+
+
+def test_registry_backed_walk_forward_computes_and_persists_report(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+    from app import db
+    from app.routes.strategy_engines import (
+        ResearchWalkForwardEvaluationRequest,
+        evaluate_research_walk_forward,
+    )
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "walk-forward-registry.sqlite3"))
+    experiment = create_research_experiment(
+        ResearchExperimentCreateRequest(name="Walk-forward integration")
+    )
+    trial = register_research_trial(
+        experiment["experiment_id"],
+        ResearchTrialCreateRequest(
+            strategy_key="equity.trend",
+            strategy_version="1.0.0",
+            parameters={"ema_fast": 20, "ema_slow": 50},
+            universe={"symbols": ["RELIANCE"], "timeframe": "5minute"},
+            data_provenance={"source": "verified_stored_candles", "snapshot": "test-set"},
+            code_revision="abc123",
+        ),
+    )
+    with pytest.raises(HTTPException) as error:
+        evaluate_research_walk_forward(
+            experiment["experiment_id"],
+            ResearchWalkForwardEvaluationRequest(
+                trial_id=trial["trial_id"],
+                folds=[{"fold": 1, "periods": [
+                    {"timestamp": "2026-01-01T09:15:00+05:30", "return_pct": 0.2},
+                    {"timestamp": "2026-01-01T09:20:00+05:30", "return_pct": -0.1},
+                    {"timestamp": "2026-01-01T09:25:00+05:30", "return_pct": 0.3},
+                ]}],
+            ),
+        )
+    assert error.value.status_code == 422
+    assert "completed or selected" in error.value.detail
+
+    append_research_trial_event(
+        trial["trial_id"], ResearchTrialEventRequest(status="running")
+    )
+    append_research_trial_event(
+        trial["trial_id"], ResearchTrialEventRequest(status="completed")
+    )
+    result = evaluate_research_walk_forward(
+        experiment["experiment_id"],
+        ResearchWalkForwardEvaluationRequest(
+            trial_id=trial["trial_id"],
+            folds=[{"fold": 1, "periods": [
+                {"timestamp": "2026-01-01T09:15:00+05:30", "return_pct": 0.2},
+                {"timestamp": "2026-01-01T09:20:00+05:30", "return_pct": -0.1},
+                {"timestamp": "2026-01-01T09:25:00+05:30", "return_pct": 0.3},
+            ]}],
+        ),
+    )
+    assert result["computed_by_backend"] is True
+    assert result["evaluation"]["diagnostic"] == "walk_forward"
+    assert result["evaluation"]["trial_ids"] == [trial["trial_id"]]
+    assert result["report"]["fold_count"] == 1
+    governance = research_experiment_governance(experiment["experiment_id"])
+    assert governance["latest_diagnostics"]["walk_forward"]["trial_ids"] == [trial["trial_id"]]
+    assert governance["research_governance_ready"] is False

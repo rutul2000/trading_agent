@@ -153,3 +153,16 @@ Experiment definitions, trial definitions, lifecycle events and evaluation snaps
 Evaluation snapshots are append-only and support walk-forward, benchmark-relative, active-return bootstrap, CSCV/PBO and Deflated Sharpe diagnostics. The registry does not automatically run these calculations: callers attach the already-computed report and explicitly identify the trial IDs it covers. The governance endpoint checks that PBO and DSR snapshots cover the full registered trial universe, and that walk-forward, benchmark and bootstrap snapshots include the selected trial. It also requires exactly one selected trial and no trials left registered/running.
 
 The governance readiness flag is a completeness checklist only. It does not independently validate report mathematics, authenticate code/data provenance, prove that every attempted variant was registered, rank strategies, approve deployment, or predict profitability. The stateless diagnostic endpoints remain available and are not automatically persisted. No market-data fetching, model fitting, strategy optimization, source-data mutation, broker writes or live execution are performed by the registry. Paper trading remains enabled and live execution remains disabled.
+
+
+## Registry-backed walk-forward evaluation
+
+Endpoint: `POST /api/strategy-engines/research/experiments/{experiment_id}/evaluate/walk-forward`
+
+This workflow connects the chronological out-of-sample evaluator to the durable experiment registry. The request identifies one registered trial and supplies its completed walk-forward test folds, an optional separate untouched holdout, and the period annualization convention. The trial must belong to the experiment and have a lifecycle status of `completed` or `selected`; a merely registered or running trial cannot be evaluated through this endpoint.
+
+The backend computes the report using the existing `evaluate_out_of_sample_folds` implementation and appends the resulting immutable `walk_forward` evaluation snapshot against that trial ID. The caller cannot submit a precomputed report through this workflow. Repeated evaluations create additional append-only snapshots; the governance report uses the latest snapshot for each diagnostic.
+
+This is the first registry-integrated diagnostic. Benchmark-relative, active-return bootstrap, PBO/CSCV and DSR workflows remain separate follow-up integrations. The endpoint does not run strategy backtests, generate returns, verify upstream data provenance, prove that a holdout was untouched, or automatically select a trial. Caller-supplied returns must already be net of the intended costs, taxes, slippage and fill assumptions.
+
+Paper trading remains enabled; live execution remains disabled.

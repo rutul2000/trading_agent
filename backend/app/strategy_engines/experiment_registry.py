@@ -461,3 +461,44 @@ def get_governance_report(experiment_id: str) -> dict[str, Any]:
         "paper_trading": True,
         "live_execution_enabled": False,
     }
+
+
+
+def evaluate_and_record_walk_forward(
+    experiment_id: str,
+    trial_id: str,
+    folds: list[dict[str, Any]],
+    *,
+    holdout: dict[str, Any] | None = None,
+    periods_per_year: int = 252,
+) -> dict[str, Any]:
+    """Compute and persist walk-forward diagnostics for one completed registry trial.
+
+    The diagnostic is computed by the backend evaluator; callers cannot submit
+    an arbitrary report through this workflow. Trial definitions and source data
+    remain immutable, and the evaluation is appended as a new snapshot.
+    """
+    trial = get_trial(trial_id)
+    if trial["experiment_id"] != experiment_id:
+        raise ValueError("trial_id does not belong to the specified experiment")
+    if trial["status"] not in {"completed", "selected"}:
+        raise ValueError("walk-forward evaluation requires a completed or selected trial")
+
+    # Import locally to keep the registry's storage primitives independent.
+    from .research_evaluation import evaluate_out_of_sample_folds
+
+    report = evaluate_out_of_sample_folds(
+        folds, holdout=holdout, periods_per_year=periods_per_year
+    )
+    evaluation = record_evaluation(
+        experiment_id, "walk_forward", [trial_id], report
+    )
+    return {
+        "evaluation": evaluation,
+        "report": report,
+        "trial_status_at_evaluation": trial["status"],
+        "computed_by_backend": True,
+        "source_observations_modified": False,
+        "paper_trading": True,
+        "live_execution_enabled": False,
+    }
