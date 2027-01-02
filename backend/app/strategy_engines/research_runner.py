@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -90,6 +91,9 @@ def run_multi_strategy_research(
     required = {"time", "open", "high", "low", "close", "volume"}
     if not required.issubset(frame.columns):
         raise ValueError("candles must contain time and OHLCV fields")
+    frame["time"] = pd.to_numeric(frame["time"], errors="coerce")
+    if frame["time"].isna().any() or not np.isfinite(frame["time"].to_numpy(dtype=float)).all():
+        raise ValueError("candle timestamps must be finite Unix timestamps")
     frame = frame.sort_values("time").reset_index(drop=True)
     if frame["time"].duplicated().any():
         raise ValueError("candle timestamps must be unique")
@@ -105,10 +109,9 @@ def run_multi_strategy_research(
     )
     experiment_id = experiment["experiment_id"]
     # One signal timestamp maps to the immediately following close return.
-    timestamps = [int(x) for x in frame["time"].iloc[60:].tolist()]
+    timestamps = [datetime.fromtimestamp(int(x), tz=timezone.utc).isoformat() for x in frame["time"].iloc[60:].tolist()]
     close = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
     period_returns = np.diff(close[59:]) / close[59:-1]
-    timestamps = [int(x) for x in frame["time"].iloc[60:].tolist()]
     results: list[dict[str, Any]] = []
     matrix: dict[str, list[dict[str, Any]]] = {}
 
